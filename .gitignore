@@ -390,13 +390,6 @@ data/agent-inbox.md
 !/documents/
 !documents/.gitkeep
 !documents/README.md
-# Older installs keep unanchored scaffold negations because reconcileGitignore()
-# only appends rules. Re-ignore matching user-layer folders under data/ after
-# those legacy patterns so personal files stay out of git status and commits.
-data/jds/
-data/output/
-data/documents/
-data/interview-prep/
 # Repo-local LaTeX engine placed by install-latex-engine.mjs (.part is its staging copy)
 /tectonic
 /tectonic.exe
@@ -515,3 +508,11 @@ data/intake-snapshots/
 # Regenerate with `npm run harvest:buildlist`.
 buildlist-*.yml
 buildlist-*.yml.progress.json
+
+# Older installs keep unanchored scaffold negations because reconcileGitignore()
+# only appends rules. Re-ignore matching user-layer folders under data/ after
+# those legacy patterns so personal files stay out of git status and commits.
+data/jds/
+data/output/
+data/documents/
+data/interview-prep/

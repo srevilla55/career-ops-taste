@@ -5865,12 +5865,11 @@ async function check() {
 const GITIGNORE_BLOCK_HEADER = [
   '# Added by career-ops update-system.mjs.',
   '# System-owned ignore rules that were missing from this file. Your own rules',
-  '# are never modified, reordered or removed: the updater only appends patterns',
-  '# it cannot already find somewhere in this file. Reordering these lines, or',
-  '# moving them elsewhere in the file, is safe and will not bring them back.',
-  '# Deleting or commenting one out is not: they are system-owned, several of',
-  '# them guard files holding personal data, and the next update re-adds any',
-  '# that is no longer present as a live pattern.',
+  '# are never modified, reordered or removed. Missing patterns are appended,',
+  '# together with later system patterns needed to preserve their order.',
+  '# Reordering or moving existing rules alone does not trigger an update.',
+  '# The next update re-adds any deleted or commented-out system pattern.',
+  '# Several of these patterns guard files holding personal data.',
 ];
 
 /**
@@ -5932,8 +5931,8 @@ async function writeGitignoreAtomic(filePath, content) {
 }
 
 /**
- * Reconcile a local .gitignore against the upstream one by appending only the
- * system-owned patterns it is missing.
+ * Reconcile a local .gitignore by appending missing system-owned patterns and
+ * repeating later rules in upstream order.
  *
  * .gitignore cannot join SYSTEM_PATHS: unlike every other system file it is
  * co-owned. Users add their own rules to it, and the raw `git checkout` the
@@ -5947,12 +5946,12 @@ async function writeGitignoreAtomic(filePath, content) {
  * there is no way to tell a stale system rule from a user rule the same shape.
  * A redundant ignore rule is harmless; deleting a user's is not.
  *
- * Ordering caveat: missing patterns are appended at the end in upstream order,
- * which preserves each negation's position relative to the pattern it negates
- * *within the appended block*. A user-authored negation earlier in the file can
- * still be overridden by a newly appended pattern, since later lines win in
- * .gitignore. That is the correct precedence for a system rule, and it is the
- * only ordering that does not require rewriting lines we do not own.
+ * Missing patterns are appended at the end in upstream order. Existing rules
+ * after the first missing pattern are repeated too, so negations and later
+ * privacy guards retain that order. A user-authored negation earlier in the
+ * file can still be overridden by an appended system pattern, since later
+ * lines win in .gitignore. This preserves system precedence without rewriting
+ * lines we do not own.
  *
  * @param {string} localText - Current .gitignore content.
  * @param {string} upstreamText - Upstream .gitignore content from the target tree.
@@ -5979,21 +5978,13 @@ export function reconcileGitignore(localText, upstreamText) {
     if (line.startsWith('#')) { pendingComments.push([raw, line]); continue; }
     if (seen.has(line)) {
       pendingComments = [];
-      // Restore the precedence upstream gave its own negations. `!test-fixtures/**` sits
-      // AFTER `applications.md` in upstream's .gitignore so that it wins; an install that
-      // already had the negation but not the newer pattern skipped it as present and got
-      // the pattern appended after it, which inverted that and re-ignored files upstream's
-      // own suite requires to be committed (#4127). Repeating it HERE, at the point
-      // upstream lists it, is what keeps the interleaving intact: a negation upstream puts
-      // between two appended rules must land between them, not after both.
-      //
-      // Only a negation the local file ALREADY has needs this: one it lacks was appended
-      // by this same loop, in upstream's own order. And only after something has been
-      // appended — before that there is nothing to outrank, so repeating it would hand it
-      // a win upstream never gave it. Repeating a line is not the same as rewriting one,
-      // so the promise never to modify a local line still holds, and a duplicate negation
-      // is a no-op to git.
-      if (added.length > 0 && line.startsWith('!') && localLines.has(line)) block.push(raw);
+      // Replay existing rules after the first addition to preserve upstream order.
+      // Repeating only negations can undo an existing privacy guard that upstream
+      // deliberately places later, exposing nested user data after an update.
+      // Rules before the first addition need no replay. Only repeat rules the
+      // local file already had: this loop emits missing ones once, in order.
+      // Every local line remains untouched.
+      if (added.length > 0 && localLines.has(line)) block.push(raw);
       continue;
     }
     // Carry the rule's own rationale across with it. Several of these comments

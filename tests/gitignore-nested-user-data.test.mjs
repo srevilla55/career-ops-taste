@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path';
 import { tmpdir } from 'os';
 import { fail, pass, ROOT } from './helpers.mjs';
+import { reconcileGitignore } from '../update-system.mjs';
 
 const userDirectories = ['jds', 'output', 'documents', 'interview-prep'];
 const canonicalIgnore = readFileSync(join(ROOT, '.gitignore'), 'utf8');
@@ -51,6 +52,23 @@ function verifyIgnoreRules(label, contents) {
 try {
   verifyIgnoreRules('fresh checkout', canonicalIgnore);
   verifyIgnoreRules('legacy updater install', legacyIgnore);
+
+  // An older update may have appended scaffold negations after the privacy guards.
+  const legacyUpdated = `${legacyIgnore}\n${userDirectories.map((name) => `!${name}/`).join('\n')}\n`;
+  const updated = reconcileGitignore(legacyUpdated, canonicalIgnore);
+  if (updated.text.startsWith(legacyUpdated)) pass('updating preserves the legacy file byte for byte');
+  else fail('updating changed existing legacy rules');
+  verifyIgnoreRules('reconciled legacy install', updated.text);
+
+  const nextCanonical = `new-runtime-cache/\n${canonicalIgnore}`;
+  const updatedAgain = reconcileGitignore(updated.text, nextCanonical);
+  if (updatedAgain.text.startsWith(updated.text)) pass('another update preserves all existing rules');
+  else fail('another update changed existing rules');
+  verifyIgnoreRules('repeated update', updatedAgain.text);
+
+  const noOp = reconcileGitignore(updatedAgain.text, nextCanonical);
+  if (noOp.text === updatedAgain.text && noOp.added.length === 0) pass('repeating the same update is byte-identical');
+  else fail('repeating the same update rewrote the ignore file');
 } catch (error) {
   fail(`nested user-data ignore checks crashed: ${error.stack || error.message}`);
 }
