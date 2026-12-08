@@ -8,8 +8,10 @@
  */
 import fs from "node:fs";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import * as yaml from "js-yaml";
 import { getProfilePath } from "./core/profile-path.mjs";
+import { resolveRootScript } from "./core/code-root.mjs";
 
 /**
  * Lowercase, non-alphanumeric runs -> single hyphen, trimmed.
@@ -25,7 +27,7 @@ export function slugify(s) {
  * @property {string} reportNum - Canonical report number, used for filenames and the PDF manifest.
  * @property {string} reportFile - Resolved report path relative to the data root, used by the tailoring prompt.
  * @property {string} html - Where the backend writes the tailored HTML it parsed out of the agent's envelope (#2185).
- * @property {string} finalPdf - Where the backend renders the final PDF (output/{report}-cv-{candidate}-{company}-{date}.pdf).
+ * @property {string} finalPdf - Canonical report/company/kind/candidate output path, or an indexed legacy path when the builder reports ambiguity.
  */
 
 /**
@@ -46,9 +48,10 @@ export function slugify(s) {
  * @param {string} today - YYYY-MM-DD.
  * @param {string} root - careerOpsRoot().
  * @param {(input: string) => string | null} findReportFile - career-ops.ts's findReportFile.
- * @returns {{ok: true, paths: PdfPaths} | {ok: false, error: string}}
+ * @param {string} codeRoot - Trusted engine checkout, resolved by the server separately from the data root.
+ * @returns {Promise<{ok: true, paths: PdfPaths} | {ok: false, error: string}>}
  */
-export function resolvePdfPaths(input, today, root, findReportFile) {
+export async function resolvePdfPaths(input, today, root, findReportFile, codeRoot) {
   // Reject anything but a bare report number before it ever reaches a path.
   // findReportFile()'s parseInt-based matching can still resolve a crafted
   // selector like "123/../../etc/passwd" to a legitimate report file, but the
@@ -85,6 +88,19 @@ export function resolvePdfPaths(input, today, root, findReportFile) {
       console.warn(`resolvePdfPaths: could not read/parse config/profile.yml, defaulting candidate slug: ${err.message}`);
     }
   }
+  let finalName;
+  try {
+    // Load the shared rules at runtime because Turbopack's root is web/.
+    const file = resolveRootScript(codeRoot, "lib/output-names");
+    const { buildOutputName } = await import(/* webpackIgnore: true */ /* turbopackIgnore: true */ pathToFileURL(file).href);
+    finalName = buildOutputName({ report: reportNum, company: companySlug, kind: "cv", candidate: candidateSlug, date: today });
+  } catch (err) {
+    if (!(err instanceof Error) || !err.message.startsWith('Ambiguous name "')) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+    // The report's PDF index preserves this exact path; company-only lookup will refuse it.
+    finalName = `cv-${candidateSlug}-${reportNum}-${companySlug}-${today}.pdf`;
+  }
   const scratchDir = path.join(root, ".career-ops-web", "pdf-tmp");
   fs.mkdirSync(scratchDir, { recursive: true });
   return {
@@ -93,7 +109,7 @@ export function resolvePdfPaths(input, today, root, findReportFile) {
       reportNum,
       reportFile: path.relative(root, reportFile).split(path.sep).join("/"),
       html: path.join(scratchDir, `cv-web-${reportNum}.html`),
-      finalPdf: path.join(root, "output", `${reportNum}-cv-${candidateSlug}-${companySlug}-${today}.pdf`),
+      finalPdf: path.join(root, "output", finalName),
     },
   };
 }

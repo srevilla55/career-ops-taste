@@ -77,6 +77,17 @@ async function withWorkspace(fn, { html = true, manifest = true, outsideHtml = f
   const root = mkdtempSync(join(tmpdir(), "prefill-cv-"));
   mkdirSync(join(root, "output"), { recursive: true });
   mkdirSync(join(root, "data"), { recursive: true });
+  mkdirSync(join(root, "reports"), { recursive: true });
+  writeFileSync(join(root, "reports", "012-acme-corp-2026-01-01.md"), "# Acme Corp staff engineer\n");
+  writeFileSync(join(root, "data", "applications.md"), [
+    "| # | Date | Company | Role | Score | Status | PDF | Report | Notes |",
+    "|---|---|---|---|---|---|---|---|---|",
+    "| 309 | 2026-01-01 | Acme Corp | Staff Engineer | 4.5/5 | Evaluated | | [012](../reports/012-acme-corp-2026-01-01.md) | |",
+  ].join("\n"));
+  writeFileSync(join(root, "tracker-utils.mjs"), [
+    `export const resolveTrackerPath = () => ${JSON.stringify(join(root, "data", "applications.md"))};`,
+    `export const resolvePdfIndexPath = () => ${JSON.stringify(join(root, "data", "pdf-index.tsv"))};`,
+  ].join("\n"));
   writeFileSync(join(root, "cv.md"), "# Master CV\n");
   writeFileSync(join(root, PDF_REL), "stub-pdf-bytes");
   if (html) writeFileSync(join(root, HTML_REL), "<html>tailored</html>");
@@ -106,18 +117,22 @@ async function withWorkspace(fn, { html = true, manifest = true, outsideHtml = f
     );
   }
   const prev = process.env.CAREER_OPS_ROOT;
+  const prevCode = process.env.CAREER_OPS_CODE_ROOT;
   process.env.CAREER_OPS_ROOT = root;
+  process.env.CAREER_OPS_CODE_ROOT = root;
   try {
     return await fn(root);
   } finally {
     if (prev === undefined) delete process.env.CAREER_OPS_ROOT;
     else process.env.CAREER_OPS_ROOT = prev;
+    if (prevCode === undefined) delete process.env.CAREER_OPS_CODE_ROOT;
+    else process.env.CAREER_OPS_CODE_ROOT = prevCode;
   }
 }
 
 test("the prefill prompt names the very document the fill route attaches", async () => {
   await withWorkspace(async (root) => {
-    const attached = await resolveTailoredCv("Acme Corp");
+    const attached = await resolveTailoredCv(undefined, "309");
     assert.ok(attached, "fixture is wrong: the fill route found no tailored CV to attach");
 
     const cvSource = applyCvSource(root, attached);
@@ -152,6 +167,23 @@ test("applyCvSource answers with the manifest's readable rendering of that exact
   });
 });
 
+test("prefill uses the delivered CV while the same report regenerates", async () => {
+  const scratch = ".career-ops-web/pdf-tmp/cv-web-012.html";
+  for (const html of [true, false]) {
+    await withWorkspace(async (root) => {
+      // The previous render indexed this scratch path. The next render has
+      // written a different draft there but has not replaced the attached PDF.
+      mkdirSync(dirname(join(root, scratch)), { recursive: true });
+      writeFileSync(join(root, scratch), "<html>new, undelivered work history</html>");
+      writeFileSync(join(root, "data", "pdf-index.tsv"),
+        MANIFEST_HEADER + `12\t${PDF_REL}\t${scratch}\tletter\t2026-01-10\n`);
+      const attached = await resolveSessionCv({ company: "Acme Corp", application: "309" });
+      assert.equal(attached, join(root, PDF_REL));
+      assert.equal(applyCvSource(root, attached), html ? HTML_REL : PDF_REL);
+    }, { html });
+  }
+});
+
 test("applyCvSource falls back to the PDF when no rendering survives", async () => {
   // A CV built through the latex path never gets an html sibling. "No readable
   // rendering" is not "no tailored CV", and treating them alike puts the
@@ -183,7 +215,11 @@ test("resolveSessionCv falls back to the company in the page title", async () =>
   // The paste-a-URL flow arrives with no offer context at all, so the form title
   // is the only key either route has.
   await withWorkspace(async (root) => {
-    assert.equal(await resolveSessionCv({ title: "Staff Engineer @ Acme Corp" }), join(root, PDF_REL));
+    assert.equal(await resolveSessionCv({ title: "Staff Engineer @ Acme Corp" }), null,
+      "the page title cannot prove a legacy CV's company identity");
+    const canonical = "output/012-acme-corp-cv-candidate-2026-01-10.pdf";
+    writeFileSync(join(root, canonical), "stub-pdf-bytes");
+    assert.equal(await resolveSessionCv({ title: "Staff Engineer @ Acme Corp" }), join(root, canonical));
   });
 });
 
@@ -229,7 +265,8 @@ test("the sensitive-field carve-out survives the tailored-CV wording", async () 
   // The one line standing between an auto-filler and a fabricated visa or salary
   // answer. It fails silently, so it is pinned on both branches.
   await withWorkspace(async (root) => {
-    const attached = await resolveTailoredCv("Acme Corp");
+    const attached = await resolveTailoredCv(undefined, "309");
+    assert.ok(attached, "the tailored-source branch needs the indexed application CV");
     for (const cvSource of [applyCvSource(root, attached), null]) {
       const prompt = buildAnswerPrompt({ title: "Acme Corp", fields: FIELDS, cvSource });
       for (const category of ["legal", "visa", "work-authorization", "salary", "demographic"]) {

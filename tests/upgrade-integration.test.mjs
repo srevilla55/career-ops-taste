@@ -31,6 +31,9 @@ try {
   const rows = ['Acme Fixture', 'Beta Fixture'].map((company, i) => ({ site: 'indeed', title: 'Junior Backend Engineer', company, location: 'Madrid, Spain', job_url: 'https://example.invalid/jobs/'+i, description: jd, date_posted: new Date().toISOString().slice(0, 10) }));
   const env = { ...process.env, CAREER_OPS_ROOT: fixture, CAREER_OPS_TRACKER: join(fixture, 'data/applications.md'), PATH: join(fixture, 'bin')+':'+process.env.PATH };
   const runNode = (script, input) => execFileSync(process.execPath, [join(fixture, script)], { cwd: fixture, env, input, encoding: 'utf8', timeout: 30000 });
+  runNode('merge-tracker.mjs');
+  assert.ok(!readFileSync(join(fixture, 'data/applications.md'), 'utf8').includes('Legacy Fixture'), 'headerless additions require explicit migration');
+  execFileSync(process.execPath, [join(fixture, 'merge-tracker.mjs'), '--allow-headerless'], { cwd: fixture, env, encoding: 'utf8', timeout: 30000 });
   runNode('local/ingest-jobspy.mjs', JSON.stringify(rows));
   const firstPipeline = readFileSync(join(fixture, 'data/pipeline.md'), 'utf8');
   runNode('local/ingest-jobspy.mjs', JSON.stringify(rows));

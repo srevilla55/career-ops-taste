@@ -1,17 +1,18 @@
 "use client";
 
 import Link from "next/link";
-import { Bookmark, BookmarkCheck, Loader2, X } from "lucide-react";
-import type { InboxJob } from "@/lib/career-ops";
+import { Bookmark, BookmarkCheck, Loader2, X, CirclePause } from "lucide-react";
+import type { AwaitingAge, InboxJob } from "@/lib/career-ops";
 import type { AtsSource } from "@/lib/explore";
 import { ATS_LABEL } from "@/lib/explore";
 import { unscoredInboxHref } from "@/lib/posting-url.mjs";
 import { Badge } from "@/components/ui/badge";
 import { CompanyLogo } from "@/components/company-logo";
 import { cn } from "@/lib/cn";
+import { ageLabels } from "@/lib/home/awaiting-age.mjs";
 import { inboxScoreTarget } from "@/lib/inbox-score-target.mjs";
 
-export type RowScore = { score: number | null; tone: "good" | "warn" | "bad" | "muted"; jobId: string; running: boolean; reportN?: number | null };
+export type RowScore = { score: number | null; tone: "good" | "warn" | "bad" | "muted"; jobId: string; running: boolean; reportN?: number | null; needsReview?: boolean };
 
 function agoLabel(age: number | null): string | null {
   if (age == null) return null;
@@ -31,7 +32,9 @@ export function TriageRow({
   job,
   source,
   age,
+  reason,
   scored,
+  postingAge,
   selected,
   shortlisted,
   onToggleSelect,
@@ -43,7 +46,10 @@ export function TriageRow({
   job: InboxJob;
   source: AtsSource | null;
   age: number | null;
+  reason?: string;
   scored?: RowScore;
+  /** Days since found, days since posted, and the last open or closed check. */
+  postingAge?: AwaitingAge;
   selected: boolean;
   shortlisted: boolean;
   onToggleSelect: () => void;
@@ -51,6 +57,7 @@ export function TriageRow({
   onSkip: () => void;
 }) {
   const ago = agoLabel(age);
+  const labels = postingAge ? ageLabels(postingAge) : null;
   const target = inboxScoreTarget(scored);
   const evaluated = target.evaluated;
   const postingHref = unscoredInboxHref(job.url, evaluated);
@@ -96,13 +103,35 @@ export function TriageRow({
           {job.location && <span className="truncate">{job.location}</span>}
           {source && <span className="rounded bg-surface-hover px-1 py-px font-medium text-muted">{ATS_LABEL[source]}</span>}
           {ago && <span>{ago}</span>}
-          {/* 🔴 CRUDA: honest "not scored" — no fabricated match%. */}
+          {labels && (
+            <span data-testid="row-age" className="flex flex-wrap gap-x-2 tabular-nums">
+              <span>{labels.found}</span>
+              <span>{labels.posted}</span>
+              <span className={cn("font-medium", postingAge?.open.state === "closed" ? "text-red-700 dark:text-red-400" : postingAge?.open.state === "open" ? "text-emerald-800 dark:text-emerald-400" : undefined)}>{labels.open}</span>
+            </span>
+          )}
+          {reason ? <span className="text-muted">{reason}</span> : null}
           {!evaluated && <span className="italic text-muted">not scored</span>}
         </p>
       </div>
 
       {/* EVALUADA state (right-aligned, visually distinct from raw rows) */}
-      {evaluated && target.href ? (
+      {scored?.needsReview ? (
+        <div className="flex shrink-0 items-center gap-1">
+          <Link href={`/jobs/${scored.jobId}`} className="flex items-center gap-1.5 text-xs text-amber-800 dark:text-amber-400">
+            <CirclePause className="size-3.5" /> Needs review
+          </Link>
+          <button
+            type="button"
+            onClick={onSkip}
+            title="Skip — hide from the inbox"
+            aria-label={`Skip ${job.company} ${job.role}`}
+            className="inline-flex items-center justify-center rounded-md p-1 text-faint transition-colors hover:bg-surface-hover hover:text-foreground max-sm:min-h-[44px] max-sm:min-w-[44px]"
+          >
+            <X className="size-4" />
+          </button>
+        </div>
+      ) : evaluated && target.href ? (
         <Link href={target.href} className="flex shrink-0 items-center gap-1.5 text-xs">
           {scored!.running ? (
             <>

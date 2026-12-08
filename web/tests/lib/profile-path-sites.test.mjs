@@ -28,6 +28,8 @@ const { GET: readCadence, POST: updateCadence } = await import("../../src/app/ap
 const { resolvePdfPaths } = await import("../../src/lib/pdf-paths.mjs");
 const { readFollowupsEnabled } = await import("../../src/lib/followups-server.ts");
 
+const CODE_ROOT = path.resolve(import.meta.dirname, "../../..");
+
 const PROFILE_A = `candidate:
   full_name: Alpha Person
 language:
@@ -111,11 +113,11 @@ test("scan readScanTimeoutMs reads the override profile", async () => {
 });
 
 test("pdf paths take the candidate slug from the override profile", async () => {
-  await withProfiles(({ root }) => {
+  await withProfiles(async ({ root }) => {
     const report = path.join(root, "reports", "018-acme-2026-07-01.md");
-    const result = resolvePdfPaths("018", "2026-07-26", root, () => report);
+    const result = await resolvePdfPaths("018", "2026-07-26", root, () => report, CODE_ROOT);
     assert.equal(result.ok, true);
-    assert.match(path.basename(result.paths.finalPdf), /^018-cv-beta-person-/);
+    assert.match(path.basename(result.paths.finalPdf), /^018-acme-cv-beta-person-/);
   });
 });
 

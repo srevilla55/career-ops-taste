@@ -7,15 +7,16 @@ profile, job history, reports, credentials, or generated documents.
 
 Based on [Career-Ops](https://github.com/career-ops-hq/career-ops), created by
 [santifer](https://santifer.io), under the [MIT license](LICENSE).
-The included baseline is **Career-Ops 1.39.0**, **web 0.17.0**, and
-**JobSpy 1.4.1**. This is an independent starter; upstream release and community
-automation is restricted to the upstream repository.
+The included baseline is **Career-Ops 1.41.0**, **web 0.19.0**, and
+**JobSpy 1.5.0**, with **Next.js 16.4.6**. This is an independent starter.
+Upstream release and community automation is restricted to the upstream repository.
 
 ## Install
 
-Use a current Node.js LTS release satisfying `package.json` (Node 24.20 was used
-for validation), and Git. The optional JobSpy layer requires Python 3.10+ and
+Use a current Node.js LTS release satisfying `package.json`, and Git.
+The optional JobSpy layer requires Python 3.10+ and
 [uv](https://docs.astral.sh/uv/).
+Its project pin selects Python 3.13 for the tested dependency wheels.
 
 ```sh
 git clone https://github.com/srevilla55/career-ops-taste.git
@@ -65,6 +66,10 @@ and cover-letter drafts. AI actions use the selected, locally authenticated
 CLI and its quota. Choose **Full evaluation** for a complete report; focused
 selections intentionally omit sections.
 
+Open older CVs through their linked reports. Company-only lookup requires an
+unambiguous canonical filename, so a candidate's name cannot select another
+employer's document.
+
 The terminal also exposes the complete optional JobSpy discovery wrapper,
 bulk JD repair and triage, resumable batch recovery, Gmail OAuth setup, and
 repository maintenance. The dashboard assistant has its own chat history and
@@ -95,10 +100,34 @@ After profile, portal and search setup:
 
 Discovery does not authorize triage, evaluation, packaging, or sending.
 LinkedIn uses cards-only searches, saved progress, bounded requests and shared
-cooldowns. Its default delay is 65 seconds; HTTP 429 stops requests. Glassdoor
-and Google are omitted from example defaults because of provider failures.
-Workday/NVIDIA result caps and other partial-source results are reported as
-coverage gaps, not complete scans. See [`local/README.md`](local/README.md).
+cooldowns. Its default delay is 65 seconds. HTTP 429 stops requests and saves
+unfinished work. Rate limits can still prevent a complete scan.
+
+Indeed and LinkedIn remain the example defaults. Glassdoor is optional.
+Add it to `sites` in your private search configuration after checking support
+for your locations. Use `location_aliases` to map locations or mark unsupported
+ones with `null`. Glassdoor spaces requests and queries, disables automatic
+retries, and stops on HTTP 401, 403 or 429. Google remains an explicit probe option.
+
+The ATS layer includes these scraping improvements:
+
+- Himalayas supports paced keyword searches and rotates pages across terms.
+  It keeps full descriptions and reports the keywords it actually attempted.
+- Eightfold supports explicit, trusted public PCSX search endpoints, including
+  NVIDIA's official careers board.
+- Workday handles mixed posting dates when deciding whether to stop pagination.
+  JD fetches use the shared HTTP transport and its address guards.
+
+Configure ATS boards and targeting in your ignored `portals.yml`, using
+[`templates/portals.example.yml`](templates/portals.example.yml) for examples.
+Page caps, unsupported locations and failed sources remain visible as coverage
+gaps. Valid rows survive partial failures. An incomplete scan does not advance
+the full-success cutoff. See [`local/README.md`](local/README.md) for controls
+and source receipts.
+
+Scrapling is not a production dependency. The bounded comparison used for this
+update found no extra valid pages. It did not meet the threshold of a repeatable
+20% latency improvement.
 
 ## LinkedIn alerts and Gmail
 
@@ -115,6 +144,11 @@ sent or modified. Start with a preview before enabling daily imports.
 mailbox-wide permission scope, label filtering and Testing-token expiration.
 
 ## Verify and publish safely
+
+Update this starter from this fork with `git pull --ff-only` to retain its Taste
+source changes. The built-in `npm run update` installs upstream Career-Ops
+releases and can replace fork changes in system files, including extra tests.
+Candidate files belong in the ignored user layer.
 
 ```sh
 node test-all.mjs --quick
@@ -155,6 +189,7 @@ release links and project sponsorship below refer to the upstream project.
   <a href="README.ru.md">Русский</a> |
   <a href="README.pl.md">Polski</a> |
   <a href="README.da.md">Dansk</a> |
+  <a href="README.nb.md">Norsk (bokmål)</a> |
   <a href="README.ta.md">தமிழ்</a> |
   <a href="README.ar.md">العربية</a> |
   <a href="README.hi.md">हिन्दी</a> |
@@ -165,7 +200,7 @@ release links and project sponsorship below refer to the upstream project.
 
 <!-- The non-breaking spaces (&nbsp;) and word joiners (&#8288;) below decide where each line wraps on a phone. Keep them when editing. -->
 
-<p align="center"><a href="https://github.com/santifer"><img src="docs/avatar-santifer.png" width="48" height="48" align="middle" alt="Santiago Fernández de Valderrama Aparicio"></a>&nbsp;&nbsp;Created by <a href="https://github.com/santifer"><strong>@santifer</strong></a>, with&nbsp;&nbsp;<a href="https://github.com/career-ops-hq/career-ops#builders"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/builders-stack-dark.svg"><img src="docs/builders-stack-light.svg" alt="" height="32" align="middle"></picture></a>&nbsp;&nbsp;<a href="https://github.com/career-ops-hq/career-ops#builders">700+ contributors</a></p>
+<p align="center"><a href="https://github.com/santifer"><img src="docs/avatar-santifer.png" width="48" height="48" align="middle" alt="Santiago Fernández de Valderrama Aparicio"></a>&nbsp;&nbsp;Created by <a href="https://github.com/santifer"><strong>@santifer</strong></a>, with&nbsp;&nbsp;<a href="https://github.com/career-ops-hq/career-ops#builders"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/builders-stack-dark.svg"><img src="docs/builders-stack-light.svg" alt="" height="32" align="middle"></picture></a>&nbsp;&nbsp;<a href="https://github.com/career-ops-hq/career-ops#builders">800+ contributors</a></p>
 
 <p align="center">
 <strong>Months of sending CVs into&nbsp;silence.</strong><br>
@@ -203,7 +238,7 @@ It tailors your CV and drafts your&nbsp;answers. <strong>You&nbsp;press&nbsp;Sub
 
 <br>
 
-<p align="center"><a href="HIRED.md"><img src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2Fcareer-ops-hq%2Fcareer-ops%2Fmain%2Fdocs%2Fhired-count.json&query=%24.count&label=%F0%9F%8E%89%20HIRED%20WITH%20CAREER-OPS&suffix=%20on%20the%20record&color=2ea44f&style=for-the-badge&labelColor=2b3137" alt="Hired with career-ops: public stories on the record"></a></p>
+<p align="center"><a href="HIRED.md"><img src="docs/hired-badge.svg" alt="Hired with career-ops: public stories on the record"></a></p>
 
 <p align="center">The people who came after me wrote down how they got hired.</p>
 
@@ -270,7 +305,7 @@ Hiring will not fix itself. The people going through it can, and they are alread
 
 [This is where the fix gets written](CONTRIBUTING.md). A room, not a club. **Let's build together.**
 
-<p align="center"><a href="https://discord.gg/8pRpHETxa4"><img src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fdiscord.com%2Fapi%2Fv10%2Finvites%2F8pRpHETxa4%3Fwith_counts%3Dtrue&query=%24.approximate_member_count&label=Discord&suffix=%20members&color=5865F2&style=for-the-badge&labelColor=2b3137&logo=discord&logoColor=white" alt="Discord: live member count of the career-ops server"></a></p>
+<p align="center"><a href="https://discord.gg/8pRpHETxa4"><img src="docs/discord-badge.svg" alt="Discord: live member count of the career-ops server"></a></p>
 
 ## Sponsors
 
@@ -328,7 +363,7 @@ It reformulates your CV; it must never fabricate it. A check in code stops a PDF
 | **Interview Story Bank** | Accumulates STAR+Reflection stories across evaluations -- 5-10 master stories you can adapt to the behavioral questions you get                        |
 | **Negotiation Scripts**  | Salary negotiation frameworks, geographic discount pushback, competing offer leverage                                                    |
 | **Application Email Drafts** | Formal recruiter/referral/cold application emails from a report or pasted JD, with subject line, attachment checklist, source-backed fit points, and a profile-driven contact block. Draft-only -- career-ops never sends, submits, or clicks anything. |
-| **Portal Scanner**       | 100+ companies pre-configured (Anthropic, OpenAI, ElevenLabs, Retool, n8n...) + custom web-search queries across Ashby, Greenhouse, Lever, Wellfound |
+| **Portal Scanner**       | 180+ companies pre-configured (Anthropic, OpenAI, ElevenLabs, Retool, n8n...) + custom web-search queries across Ashby, Greenhouse, Lever, Wellfound |
 | **Funded Company Discovery** | Review-first `npm run company:funded` script surfaces recently funded companies and source diagnostics from structured public feeds without editing your data |
 | **Batch Processing**     | Parallel evaluation with headless CLI workers (`claude -p` / `opencode run`)                                                             |
 | **Dashboard TUI**        | Terminal UI to browse, filter, and sort your pipeline                                                                                    |
@@ -416,7 +451,7 @@ This installs the `career-ops` binary globally, so you can run `career-ops init 
 
 > **The system is designed to be customized by your AI coding CLI itself.** Modes, archetypes, scoring weights, negotiation scripts -- just ask it to change them. It reads the same files it uses, so it knows exactly what to edit.
 
-See [docs/SETUP.md](docs/SETUP.md) for the full setup guide (including [scanning through an outbound proxy](docs/SETUP.md#scanning-through-an-outbound-proxy)), [docs/SUPPORTED_CLIS.md](docs/SUPPORTED_CLIS.md) for how to run career-ops in each supported CLI, and its headless command where it has one, [docs/RUNNING_ON_A_BUDGET.md](docs/RUNNING_ON_A_BUDGET.md) for instructions on running career-ops cheaply using custom or local models (and [docs/FREE_TIER.md](docs/FREE_TIER.md) for running it at zero cost on Antigravity CLI's free tier), [docs/AUTOMATION.md](docs/AUTOMATION.md) for scheduling recurring scans and a zero-token triage-to-shortlist recipe, [docs/KEEPING_PORTALS_LIVE.md](docs/KEEPING_PORTALS_LIVE.md) for keeping your company list current, [docs/BACKUP_STRATEGIES.md](docs/BACKUP_STRATEGIES.md) for backing up your CV, tracker and reports, [docs/APPLY_AUTOFILL.md](docs/APPLY_AUTOFILL.md) for details on the ATS auto-fill flow, [docs/LINKEDIN_JOIN.md](docs/LINKEDIN_JOIN.md) for cross-referencing a LinkedIn connections export against the companies in your funnel, and [docs/FAQ.md](docs/FAQ.md) for answers to common setup questions, including [how story provenance prevents invented numbers](docs/FAQ.md#why-does-career-ops-refuse-to-use-a-number-from-my-story-bank). Design principles live in [ARCHITECTURE.md](ARCHITECTURE.md); runtime flows in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+See [docs/SETUP.md](docs/SETUP.md) for the full setup guide (including [scanning through an outbound proxy](docs/SETUP.md#scanning-through-an-outbound-proxy)), [docs/SUPPORTED_CLIS.md](docs/SUPPORTED_CLIS.md) for how to run career-ops in each supported CLI, and its headless command where it has one, [docs/RUNNING_ON_A_BUDGET.md](docs/RUNNING_ON_A_BUDGET.md) for instructions on running career-ops cheaply using custom or local models (and [docs/FREE_TIER.md](docs/FREE_TIER.md) for running it at zero cost on Antigravity CLI's free tier), [docs/AUTOMATION.md](docs/AUTOMATION.md) for scheduling recurring scans and a zero-token triage-to-shortlist recipe, [docs/KEEPING_PORTALS_LIVE.md](docs/KEEPING_PORTALS_LIVE.md) for keeping your company list current, [docs/BACKUP_STRATEGIES.md](docs/BACKUP_STRATEGIES.md) for backing up your CV, tracker and reports, [docs/APPLY_AUTOFILL.md](docs/APPLY_AUTOFILL.md) for details on the ATS auto-fill flow, [docs/LINKEDIN_JOIN.md](docs/LINKEDIN_JOIN.md) for cross-referencing a LinkedIn connections export against the companies in your funnel, [docs/LINKEDIN_ALERTS.md](docs/LINKEDIN_ALERTS.md) for adding LinkedIn job-alert emails on the scan schedule, and [docs/FAQ.md](docs/FAQ.md) for answers to common setup questions, including [how story provenance prevents invented numbers](docs/FAQ.md#why-does-career-ops-refuse-to-use-a-number-from-my-story-bank). Design principles live in [ARCHITECTURE.md](ARCHITECTURE.md); runtime flows in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Usage
 
@@ -457,6 +492,7 @@ All of them share one router, `.agents/skills/career-ops/SKILL.md`, and the same
 | [`scan`](modes/scan.md) | Scan portals and discover new offers |
 | [`discover`](modes/discover.md) | Resolve a list of company names to scannable ATS boards. Previews by default; adds them to `portals.yml` only with `--write` (zero-token) |
 | [`pipeline`](modes/pipeline.md) | Process pending URLs from the inbox (`data/pipeline.md`) |
+| [`capture`](modes/capture.md) | Record a posting in the inbox (plus its JD text when you have it) without evaluating it. For "save this for later" |
 | [`triage`](modes/triage.md) | Fast first-pass go/no-go score from `modes/_brief.md`, before a full evaluation (writes no files) |
 | [`batch`](modes/batch.md) | Evaluate many postings with headless workers (parallel with Claude, one at a time with other CLIs) |
 | [`titles`](modes/titles.md) | Suggest adjacent job titles from your CV to broaden the search |
@@ -482,7 +518,9 @@ All of them share one router, `.agents/skills/career-ops/SKILL.md`, and the same
 | [`latex-tex`](modes/latex-tex.md) | Tailor your own `resume.tex` in place (opt-in; `cv.md` stays the default) |
 | [`cover`](modes/cover.md) | Cover letter, from a pasted JD or an evaluated report (`cover {slug}`) |
 | [`email`](modes/email.md) | Formal application email draft. Draft-only: never sends, submits or clicks |
+| [`proposal`](modes/proposal.md) | Job/Upwork proposal as markdown. Draft-only: never submits |
 | [`contacto`](modes/contacto.md) | Find the hiring manager, recruiter or a peer, and draft a LinkedIn message |
+| [`gambit`](modes/gambit.md) | Pitch a role a company has not posted: research an evidenced need, then draft the role, CV, cover letter and pitch. Draft-only: never sends |
 | [`apply`](modes/apply.md) | Live application assistant (Playwright from this checkout). Does not submit |
 
 **Interview**
@@ -525,6 +563,7 @@ All of them share one router, `.agents/skills/career-ops/SKILL.md`, and the same
 | [`upskill`](modes/upskill.md) | Skill-gap analysis across your evaluated reports |
 | [`training`](modes/training.md) | Evaluate a course or certification against your North Star |
 | [`project`](modes/project.md) | Evaluate a portfolio project idea |
+| [`ideas`](modes/ideas.md) | Project and certification ideas (free & paid) to close a JD's skill gaps |
 
 **System**
 
@@ -537,7 +576,7 @@ All of them share one router, `.agents/skills/career-ops/SKILL.md`, and the same
 
 ## Pre-configured Portals
 
-The scanner comes with **100+ companies** ready to scan and **35+ search queries** across major job boards. Copy `templates/portals.example.yml` to `portals.yml` and add your own:
+The scanner comes with **180+ companies** ready to scan and **40+ search queries** across major job boards. Copy `templates/portals.example.yml` to `portals.yml` and add your own:
 
 **AI Labs:** Anthropic, OpenAI, Mistral, Cohere, LangChain, Pinecone
 **Voice AI:** ElevenLabs, PolyAI, Parloa, Hume AI, Deepgram, Vapi, Bland AI
@@ -575,20 +614,6 @@ There is also an **experimental web UI** (alpha and opt-in: nothing runs unless 
 
 ## Project Structure
 
-### Local profile status
-
-This checkout is already personalized. `cv.md`, `config/profile.yml`,
-`article-digest.md`, `modes/_profile.md`, `modes/_custom.md`, and
-`interview-prep/story-bank.md` contain the active candidate record.
-
-Application forms take the three recurring answers from that record:
-
-- Salary expectations: `modes/_profile.md` under Compensation
-- Work authorization and sponsorship: `config/profile.yml` under `location`
-- Notice period and availability: `config/profile.yml` under `cover_letter`
-
-Values in those files may be auto-filled. Missing values are never guessed.
-
 ```
 career-ops/
 ├── AGENTS.md                    # Canonical agent instructions (all CLIs)
@@ -596,15 +621,13 @@ career-ops/
 ├── CODEX.md                     # Codex wrapper (imports AGENTS.md)
 ├── OPENCODE.md                  # OpenCode wrapper (imports AGENTS.md)
 ├── GEMINI.md                    # Legacy no-op guard to avoid Antigravity duplicate context
-├── cv.md                        # Canonical master CV
-├── article-digest.md            # Detailed proof points and attribution
+├── cv.md                        # Your CV (create this)
+├── article-digest.md            # Your proof points (optional)
 ├── config/
-│   ├── profile.yml              # Candidate data and recurring form answers
-│   └── profile.example.yml      # Template for a new profile
+│   └── profile.example.yml      # Template for your profile
 ├── modes/                       # Skill modes
-│   ├── _shared.md               # Shared system file; local edit kept unless apply --force
-│   ├── _profile.md              # Candidate targeting and positioning — customize this
-│   ├── _custom.md               # Candidate workflow and writing rules
+│   ├── _shared.md               # Shared context (system file; local edit kept unless apply --force)
+│   ├── _profile.md              # Your archetypes and framing (customize this)
 │   ├── oferta.md                # Single evaluation
 │   ├── pdf.md                   # PDF generation
 │   ├── cover.md                 # Cover letter generation
@@ -669,7 +692,7 @@ The Go dashboard TUI, Node.js scripts, and AI agent modes all automatically resp
 - **Data**: Markdown tables + YAML config + TSV batch files
 
 <p align="center">
-  <a href="https://github.com/career-ops-hq/career-ops/releases/latest"><img src="https://img.shields.io/npm/v/%40santifer%2Fcareer-ops?style=for-the-badge&labelColor=2b3137&color=2ea44f&label=release" alt="Latest release"></a>
+  <a href="https://github.com/career-ops-hq/career-ops/releases/latest"><img src="docs/npm-badge.svg" alt="Latest release"></a>
 </p>
 
 <p align="center">
@@ -687,6 +710,7 @@ The Go dashboard TUI, Node.js scripts, and AI agent modes all automatically resp
   <img src="https://img.shields.io/badge/GitHub_Copilot-000?style=flat&logo=githubcopilot&logoColor=white" alt="GitHub Copilot">
   <img src="https://img.shields.io/badge/Grok_Build_CLI-000?style=flat&logo=x&logoColor=white" alt="Grok Build CLI">
   <img src="https://img.shields.io/badge/Pi-4B3F72?style=flat" alt="Pi">
+  <img src="https://img.shields.io/badge/Oh_My_Pi-4B3F72?style=flat" alt="Oh My Pi">
   <br>
   <img src="https://img.shields.io/badge/Node.js-339933?style=flat&logo=node.js&logoColor=white" alt="Node.js">
   <img src="https://img.shields.io/badge/Go-00ADD8?style=flat&logo=go&logoColor=white" alt="Go">
@@ -750,7 +774,7 @@ See [LEGAL_DISCLAIMER.md](LEGAL_DISCLAIMER.md) for full details. This software i
 ## Contributors
 
 <a href="https://github.com/career-ops-hq/career-ops/graphs/contributors">
-  <img src="https://contrib.rocks/image?repo=career-ops-hq/career-ops" />
+  <img src="https://contrib.rocks/image?repo=career-ops-hq/career-ops&v=2" />
 </a>
 
 Every person who has shipped code, docs, translations or tests is listed in
@@ -765,6 +789,8 @@ The code is licensed under [MIT](LICENSE). The "career-ops" name and
 brand are governed by the [Trademark Policy](TRADEMARK.md), permissive
 for community use, reserved for commercial product naming and
 endorsement.
+
+Code is MIT; data in [`employers/`](employers/) is [CC BY 4.0](employers/LICENSE).
 
 ## Star history
 

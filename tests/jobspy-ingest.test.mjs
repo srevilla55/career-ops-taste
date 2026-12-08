@@ -347,6 +347,16 @@ test('jdLanguage still classifies a real description', () => {
   assert.equal(jdLanguage(EN_JD), 'en');
 });
 
+test('short Glassdoor metadata stays unknown and eligible for repair', () => {
+  const metadata = 'Location: Madrid. Role reference: 123.';
+  const url = 'https://www.glassdoor.es/job-listing/j?jl=123';
+  assert.equal(jdLanguage(metadata, url), 'unknown');
+  assert.equal(jdLanguage(ES_JD.repeat(3), url), 'es');
+  assert.equal(jdLanguage(metadata, 'https://example.com/job/123'), 'en');
+  assert.match(renderJd(normalizeRow(row({ site: 'glassdoor', description: metadata })),
+    jdLanguage(metadata, url)), /Location: Madrid\. Role reference: 123\./);
+});
+
 // ── JD rendering / untrusted content ────────────────────────────────────────
 
 test('rendered JD carries the untrusted-content banner and the real URL', () => {

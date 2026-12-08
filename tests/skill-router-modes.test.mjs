@@ -126,8 +126,21 @@ if (menuInputs.length < 20 || routeInputs.size < 20 || unparsedRows.length) {
 }
 
 const oferta = menu.match(/^  \/career-ops oferta .*$/m)?.[0] ?? '';
-if (/A-G/.test(oferta) && /no auto PDF/.test(oferta) && !/A-[FH]/.test(oferta)) {
-  pass('discovery menu describes the fork oferta as A-G evaluation only with no auto PDF');
+if (/A-G always/.test(oferta) && /Block H at or above 4\.5/.test(oferta) && /no auto PDF/.test(oferta) && !/A-F/.test(oferta)) {
+  pass('discovery menu describes oferta as A-G always with conditional H and no auto PDF');
 } else {
-  fail(`discovery menu oferta must preserve A-G evaluation only with no auto PDF: ${oferta || '(no oferta line found)'}`);
+  fail(`discovery menu oferta must describe A-G always, conditional H and no auto PDF: ${oferta || '(no oferta line found)'}`);
+}
+
+// gambit stops at its Step 3 checkpoint to let the candidate choose a role
+// thesis before any document exists. A worker has no way to ask the candidate,
+// so a delegated gambit either stopped before the theses or picked one alone
+// (#824).
+const delegatedModes = delegated.split('\n## ')[0];
+if (/`gambit`/.test(delegatedModes)) {
+  fail('gambit is listed under "Modes delegated to subagent": its Step 3 checkpoint needs the interactive session');
+} else if (!/Run `gambit` here, in the interactive session/.test(skill)) {
+  fail('router no longer says gambit runs in the interactive session');
+} else {
+  pass('gambit runs in the interactive session, so its Step 3 checkpoint reaches the candidate');
 }

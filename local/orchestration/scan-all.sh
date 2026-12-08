@@ -2,7 +2,7 @@
 # Daily discovery run. Zero tokens — no model is called anywhere in here.
 #
 #   career-ops scanner (55+ ATS/board providers)
-#   + JobSpy (LinkedIn / Indeed; Glassdoor remains available as an explicit probe)
+#   + JobSpy (sources and locations from private search configuration)
 #   -> filter -> dedupe -> data/pipeline.md
 #   The default window starts at the newer full success or explicitly accepted cutoff.
 #   JOBSPY_HOURS=N overrides it; --since-last-scan forces the automatic window.
@@ -14,6 +14,12 @@
 
 set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 1
+
+# Python providers change directory, so every consumer needs the same config path.
+if [ -n "${CAREER_OPS_SEARCH_CONFIG:-}" ]; then
+  [[ "$CAREER_OPS_SEARCH_CONFIG" = /* ]] || CAREER_OPS_SEARCH_CONFIG="$PWD/$CAREER_OPS_SEARCH_CONFIG"
+  export CAREER_OPS_SEARCH_CONFIG
+fi
 
 RUN_STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 LAST_SUCCESS=data/scan-all-last-success
@@ -87,12 +93,27 @@ if ! [[ "$HOURS" =~ ^[1-9][0-9]*$ ]]; then
 fi
 # The configured four-day cutoff must not discard jobs from this window.
 export SCAN_MAX_POSTING_AGE_DAYS="$(( ( HOURS + 23 ) / 24 + 1 ))"
-SITES="${JOBSPY_SITES:-indeed,linkedin}"   # Glassdoor/Google quarantined: see local/README.md
+SITES="${JOBSPY_SITES:-}"
+if [ -z "$SITES" ]; then
+  SITES="$(node --input-type=module - <<'EOF'
+import { readFileSync } from 'node:fs';
+const config = JSON.parse(readFileSync(process.env.CAREER_OPS_SEARCH_CONFIG || 'local/search.json', 'utf8'));
+if (!Array.isArray(config.sites) || !config.sites.length ||
+    !config.sites.every(site => typeof site === 'string' && /^[a-z]+$/.test(site))) {
+  throw new Error('Search config sites must be a non-empty array of board names');
+}
+console.log(config.sites.join(','));
+EOF
+)" || exit 2
+fi
+# Chromium Unix sockets must fit even when the caller uses a long TMPDIR.
+RUN_TMP="$(mktemp -d /tmp/.co-XXXXXX)" || exit 1
+export TMPDIR="$RUN_TMP"
 TMP="$(mktemp -t jobspy-XXXXXX.json)"
 SCAN_RECEIPT="$(mktemp -t ats-receipt-XXXXXX.json)"
 HEALTH_RECEIPT="$(mktemp -t jobspy-health-XXXXXX.json)"
 GMAIL_RECEIPT="$(mktemp -t gmail-health-XXXXXX.txt)"
-trap 'rm -f "$TMP" "$SCAN_RECEIPT" "$HEALTH_RECEIPT" "$GMAIL_RECEIPT"' EXIT
+trap 'rm -f "$TMP" "$SCAN_RECEIPT" "$HEALTH_RECEIPT" "$GMAIL_RECEIPT"; rmdir "$RUN_TMP" 2>/dev/null || true' EXIT
 
 echo "=== $(date '+%Y-%m-%d %H:%M:%S') — career-ops discovery ==="
 
@@ -108,11 +129,13 @@ node --input-type=module - "$SCAN_RECEIPT" <<'EOF' || SCAN_OK=0
 import { readFileSync } from 'node:fs';
 const receipt = JSON.parse(readFileSync(process.argv[2], 'utf8'));
 if (receipt.version !== 'careerops.scan.receipt@1' || receipt.dry_run !== false ||
-    !Array.isArray(receipt.errors) || !Array.isArray(receipt.unverified_zero)) {
+    !Array.isArray(receipt.errors) || !Array.isArray(receipt.unverified_zero) ||
+    !Array.isArray(receipt.partial) ||
+    (receipt.query_scoped !== undefined && !Array.isArray(receipt.query_scoped))) {
   throw new Error('Missing or invalid ATS receipt');
 }
-console.log(`ATS receipt: ${receipt.found} found, ${receipt.added} added, ${receipt.errors.length} errors, ${receipt.unverified_zero.length} unverified empty boards`);
-process.exitCode = receipt.errors.length || receipt.unverified_zero.length ? 1 : 0;
+console.log(`ATS receipt: ${receipt.found} found, ${receipt.added} added, ${receipt.errors.length} errors, ${receipt.unverified_zero.length} unverified empty boards, ${receipt.partial.length} partial boards, ${receipt.query_scoped?.length ?? 0} query-scoped boards`);
+process.exitCode = receipt.errors.length || receipt.unverified_zero.length || receipt.partial.length ? 1 : 0;
 EOF
 
 echo
@@ -137,7 +160,7 @@ echo "--- [4/4] repair postings missing JD text or a location ---"
 # LinkedIn repairs reuse captured JD text only; no guest detail-page retries.
 REPAIR="$(mktemp -t jobspy-repair-XXXXXX.txt)"
 DESC="$(mktemp -t jobspy-desc-XXXXXX.json)"
-trap 'rm -f "$TMP" "$SCAN_RECEIPT" "$HEALTH_RECEIPT" "$GMAIL_RECEIPT" "$REPAIR" "$DESC"' EXIT
+trap 'rm -f "$TMP" "$SCAN_RECEIPT" "$HEALTH_RECEIPT" "$GMAIL_RECEIPT" "$REPAIR" "$DESC"; rmdir "$RUN_TMP" 2>/dev/null || true' EXIT
 
 node - "$HEALTH_RECEIPT" "$SITES" "$JOBSPY_STARTED_AT" > "$REPAIR" <<'EOF' || exit 1
 import { readFileSync } from 'fs';
@@ -149,6 +172,10 @@ const allowLinkedIn = process.argv[3].split(',').map(site => site.trim()).includ
   Date.parse(health._checked_at) >= Date.parse(process.argv[4]) &&
   linkedin && linkedin.requests_failed === 0 && linkedin.queries_failed === 0;
 let linkedinSkipped = 0;
+const allowGlassdoor = process.argv[3].split(',').map(site => site.trim()).includes('glassdoor') &&
+  Date.parse(health._checked_at) >= Date.parse(process.argv[4]) &&
+  health.glassdoor?.status === 'healthy' && health.glassdoor?.coverage_complete === true;
+let glassdoorSkipped = 0;
 for (const line of readFileSync('data/pipeline.md', 'utf-8').split('\n')) {
   if (!line.startsWith('- [ ] ') || !/\bsrc:/.test(line)) continue;
   const noText = /\blang:unknown\b/.test(line);
@@ -160,9 +187,14 @@ for (const line of readFileSync('data/pipeline.md', 'utf-8').split('\n')) {
     linkedinSkipped++;
     continue;
   }
+  if (!allowGlassdoor && /^https?:\/\/(?:www\.)?glassdoor\.[^/]+\//i.test(m[1])) {
+    glassdoorSkipped++;
+    continue;
+  }
   console.log(m[1]);
 }
 if (linkedinSkipped) console.error(`${linkedinSkipped} LinkedIn repair(s) deferred — source failed or was not selected`);
+if (glassdoorSkipped) console.error(`${glassdoorSkipped} Glassdoor repair(s) deferred: source failed or was not selected`);
 EOF
 
 COUNT="$(wc -l < "$REPAIR" | tr -d ' ')"
@@ -226,6 +258,7 @@ if (!Number.isFinite(checked) || checked < Date.parse(process.argv[4])) {
 }
 process.exit(process.argv[2].split(',').some(site =>
   health[site.trim()]?.coverage_complete !== true ||
+  health[site.trim()]?.configured_coverage_complete === false ||
   health[site.trim()]?.status !== 'healthy' ||
   health[site.trim()]?.queries_failed !== 0 ||
   ![0, null].includes(health[site.trim()]?.requests_failed)) ? 1 : 0);

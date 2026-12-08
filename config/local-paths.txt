@@ -6,3 +6,6 @@ validate-batch-artifacts.mjs
 batch/codex-runner.sh
 local/
 test/cv-visual/
+.npmignore
+renovate.json
+lib/gemini-node-floor.mjs

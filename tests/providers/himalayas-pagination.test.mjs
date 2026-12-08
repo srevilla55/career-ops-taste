@@ -30,7 +30,8 @@ await check('Himalayas follows opaque nextCursor and includes jobs beyond the fi
   assert.equal(calls.length, 2);
   assert.equal(jobs.length, 21);
   assert.equal(jobs.at(-1).title, 'Engineer 20');
-  assert.deepEqual(delays, [200]);
+  assert.equal(jobs.truncated, undefined, 'a board read to its last cursor stays unmarked');
+  assert.deepEqual(delays, [1100]);
   for (const { url, options } of calls) {
     assert.equal(url.origin, 'https://himalayas.app');
     assert.equal(url.pathname, '/jobs/api');
@@ -60,6 +61,7 @@ await check('Himalayas honors the health probe page cap without requesting more 
   });
   assert.equal(calls, 1);
   assert.equal(jobs.length, 1);
+  assert.equal(jobs.truncated, undefined, 'the probe reads one page by design and stays unmarked');
 });
 
 await check('Himalayas health probe does not retry a status-less failure', async () => {
@@ -89,6 +91,8 @@ await check('Himalayas enforces the configured page budget and its absolute ceil
       });
       assert.equal(calls, expectedCalls);
       assert.equal(jobs.length, expectedCalls);
+      // The warned cut is also marked, so scan.mjs logs the board partial, not reachable.
+      assert.deepEqual(jobs.truncated, { fetched: expectedCalls, reason: 'page-cap' });
     }
     assert.equal(warnings.length, 2);
     assert.match(warnings[0], /truncated/);
@@ -97,27 +101,33 @@ await check('Himalayas enforces the configured page budget and its absolute ceil
   }
 });
 
-await check('Himalayas rejects repeated cursor cycles before repeating a page', async () => {
+await check('Himalayas preserves validated jobs when a cursor repeats', async () => {
   let calls = 0;
-  await assert.rejects(himalayas.fetch(entry, {
+  const jobs = await himalayas.fetch(entry, {
     sleep: async () => {},
     fetchJson: async () => { calls++; return { jobs: [job(calls)], nextCursor: 'same' }; },
-  }), /repeated cursor/);
+  });
   assert.equal(calls, 2);
+  assert.equal(jobs.length, 2);
+  assert.equal(jobs.truncated.reason, 'repeated-cursor');
 });
 
-await check('Himalayas rejects a malformed continuation token', async () => {
-  await assert.rejects(himalayas.fetch(entry, {
+await check('Himalayas preserves validated jobs when a continuation token is malformed', async () => {
+  const jobs = await himalayas.fetch(entry, {
     fetchJson: async () => ({ jobs: [job(1)], nextCursor: { url: 'https://other.example/' } }),
-  }), /nextCursor/);
+  });
+  assert.equal(jobs.length, 1);
+  assert.equal(jobs.truncated.reason, 'invalid-response');
 });
 
-await check('Himalayas still rejects malformed later pages', async () => {
+await check('Himalayas preserves validated jobs when a later page is malformed', async () => {
   let calls = 0;
-  await assert.rejects(himalayas.fetch(entry, {
+  const jobs = await himalayas.fetch(entry, {
     sleep: async () => {},
     fetchJson: async () => ++calls === 1 ? { jobs: [job(1)], nextCursor: 'second' } : { error: 'broken' },
-  }), /unexpected API response/);
+  });
+  assert.equal(jobs.length, 1);
+  assert.equal(jobs.truncated.reason, 'invalid-response');
 });
 
 for (const status of [429, 503, undefined]) {
@@ -138,24 +148,27 @@ for (const status of [429, 503, undefined]) {
     assert.equal(calls.length, 3);
     assert.deepEqual(calls[2], calls[1]);
     assert.equal(new URL(calls[2].url).searchParams.get('cursor'), 'second');
-    assert.equal(delays[0], 200);
+    assert.equal(delays[0], 1100);
     assert.equal(delays.length, 2);
     assert.ok(delays[1] >= 500 && delays[1] <= 8000);
   });
 }
 
 for (const [status, attempts] of [[404, 1], [503, 3]]) {
-  await check(`Himalayas surfaces a later-page HTTP ${status} after ${attempts} attempt(s)`, async () => {
+  await check(`Himalayas preserves validated jobs after later-page HTTP ${status} and ${attempts} attempt(s)`, async () => {
     let calls = 0;
     const error = Object.assign(new Error('page unavailable'), { status });
-    await assert.rejects(himalayas.fetch(entry, {
+    const jobs = await himalayas.fetch(entry, {
       sleep: async () => {},
       fetchJson: async () => {
         if (++calls === 1) return { jobs: [job(1)], nextCursor: 'second' };
         throw error;
       },
-    }), (actual) => actual === error && actual.status === status && actual.attempts === attempts);
+    });
     assert.equal(calls, 1 + attempts);
+    assert.equal(error.attempts, attempts);
+    assert.equal(jobs.length, 1);
+    assert.equal(jobs.truncated.reason, 'fetch-error');
   });
 }
 

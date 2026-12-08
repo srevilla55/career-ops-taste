@@ -9,9 +9,31 @@ import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, rmSync, existsSync } from "node:fs";
 import { basename, join, relative } from "node:path";
 import { tmpdir } from "node:os";
+import { fileURLToPath } from "node:url";
 import { slugify, resolvePdfPaths } from "../../src/lib/pdf-paths.mjs";
 import { matchesTailoredCv } from "../../src/lib/apply/cv-match.mjs";
 import { pdfPathForReport } from "../../src/lib/apply/cv-selection.mjs";
+
+const codeRoot = fileURLToPath(new URL("../../../", import.meta.url));
+
+test("resolvePdfPaths: naming rules load only from the explicit code checkout", async () => {
+  const root = makeRoot();
+  const findReportFile = () => join(root, "reports", "018-acme-2026-07-01.md");
+  mkdirSync(join(root, "lib"));
+  writeFileSync(join(root, "lib", "output-names.mjs"), 'throw new Error("Data-root code must never run");\n');
+  try {
+    const missingCode = await resolvePdfPaths("018", "2026-07-26", root, findReportFile, join(root, "missing-code"));
+    assert.equal(missingCode.ok, false);
+    assert.match(missingCode.error, /Cannot find module/);
+    assert.equal(existsSync(join(root, ".career-ops-web")), false);
+
+    const result = await resolvePdfPaths("018", "2026-07-26", root, findReportFile, codeRoot);
+    assert.equal(result.ok, true);
+    assert.equal(result.paths.finalPdf, join(root, "output", "018-acme-cv-jane-smith-2026-07-26.pdf"));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
 test("slugify: lowercases and hyphenates", () => {
   assert.equal(slugify("Jane Q. Smith"), "jane-q-smith");
@@ -31,30 +53,56 @@ function makeRoot({ profileYaml } = {}) {
   return root;
 }
 
-test("resolvePdfPaths: happy path builds html + finalPdf from report + profile", () => {
+test("resolvePdfPaths: happy path builds html + finalPdf from report + profile", async () => {
   // Given a root with a resolvable report and a named candidate
   const root = makeRoot();
   const findReportFile = (input) => (input === "018" ? join(root, "reports", "018-acme-2026-07-01.md") : null);
   try {
     // When resolving paths for report #018
-    const result = resolvePdfPaths("018", "2026-07-26", root, findReportFile);
+    const result = await resolvePdfPaths("018", "2026-07-26", root, findReportFile, codeRoot);
 
     // Then it returns deterministic scratch + final paths using the candidate/company slugs
     assert.equal(result.ok, true);
     assert.equal(result.paths.reportNum, "018");
     assert.equal(result.paths.html, join(root, ".career-ops-web", "pdf-tmp", "cv-web-018.html"));
-    assert.equal(result.paths.finalPdf, join(root, "output", "018-cv-jane-smith-acme-2026-07-26.pdf"));
+    assert.equal(result.paths.finalPdf, join(root, "output", "018-acme-cv-jane-smith-2026-07-26.pdf"));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
 });
 
-test("resolvePdfPaths: two reports at one company on the same day keep separate CVs", () => {
+test("resolvePdfPaths: ambiguous names retain an indexed legacy path without company-only guessing", async () => {
+  const root = makeRoot({ profileYaml: 'candidate:\n  full_name: "Robin Cv Jones"\n' });
+  try {
+    const result = await resolvePdfPaths("018", "2026-07-26", root, () => join(root, "reports", "018-acme-2026-07-01.md"), codeRoot);
+    assert.equal(result.ok, true);
+    assert.equal(result.paths.finalPdf, join(root, "output", "cv-robin-cv-jones-018-acme-2026-07-26.pdf"));
+    assert.equal(matchesTailoredCv(basename(result.paths.finalPdf), "acme"), false);
+    const recorded = relative(root, result.paths.finalPdf);
+    assert.equal(pdfPathForReport(`018\t${recorded}\t\ta4\t2026-07-26`, 18), recorded);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("resolvePdfPaths: other filename validation errors do not fall back", async () => {
+  const root = makeRoot();
+  try {
+    const result = await resolvePdfPaths("018", "2026-02-31", root, () => join(root, "reports", "018-acme-2026-07-01.md"), codeRoot);
+    assert.equal(result.ok, false);
+    assert.match(result.error, /Invalid date/);
+    assert.equal(existsSync(join(root, ".career-ops-web")), false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("resolvePdfPaths: two reports at one company on the same day keep separate CVs", async () => {
   const root = makeRoot();
   const findReportFile = (input) => join(root, "reports", `${input}-acme-2026-07-01.md`);
   try {
-    const first = resolvePdfPaths("018", "2026-07-26", root, findReportFile);
-    const second = resolvePdfPaths("019", "2026-07-26", root, findReportFile);
+    const first = await resolvePdfPaths("018", "2026-07-26", root, findReportFile, codeRoot);
+    const second = await resolvePdfPaths("019", "2026-07-26", root, findReportFile, codeRoot);
     assert.equal(first.ok, true);
     assert.equal(second.ok, true);
     assert.notEqual(first.paths.html, second.paths.html);
@@ -78,12 +126,12 @@ test("resolvePdfPaths: two reports at one company on the same day keep separate 
   }
 });
 
-test("resolvePdfPaths: padded and unpadded selectors use the same resolved report identity", () => {
+test("resolvePdfPaths: padded and unpadded selectors use the same resolved report identity", async () => {
   const root = makeRoot();
   const findReportFile = () => join(root, "reports", "018-acme-2026-07-01.md");
   try {
-    const padded = resolvePdfPaths("018", "2026-07-26", root, findReportFile);
-    const unpadded = resolvePdfPaths("18", "2026-07-26", root, findReportFile);
+    const padded = await resolvePdfPaths("018", "2026-07-26", root, findReportFile, codeRoot);
+    const unpadded = await resolvePdfPaths("18", "2026-07-26", root, findReportFile, codeRoot);
     assert.equal(padded.ok, true);
     assert.equal(unpadded.ok, true);
     assert.deepEqual(padded.paths, unpadded.paths);
@@ -92,21 +140,21 @@ test("resolvePdfPaths: padded and unpadded selectors use the same resolved repor
   }
 });
 
-test("resolvePdfPaths: a tracker selector uses its linked report number for paths and manifest", () => {
+test("resolvePdfPaths: a tracker selector uses its linked report number for paths and manifest", async () => {
   const root = makeRoot();
   const findReportFile = () => join(root, "reports", "018-acme-2026-07-01.md");
   try {
-    const result = resolvePdfPaths("309", "2026-07-26", root, findReportFile);
+    const result = await resolvePdfPaths("309", "2026-07-26", root, findReportFile, codeRoot);
     assert.equal(result.ok, true);
     assert.equal(result.paths.reportNum, "018");
     assert.equal(result.paths.html, join(root, ".career-ops-web", "pdf-tmp", "cv-web-018.html"));
-    assert.equal(result.paths.finalPdf, join(root, "output", "018-cv-jane-smith-acme-2026-07-26.pdf"));
+    assert.equal(result.paths.finalPdf, join(root, "output", "018-acme-cv-jane-smith-2026-07-26.pdf"));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
 });
 
-test("resolvePdfPaths: path-traversal selector is rejected before any path is built", () => {
+test("resolvePdfPaths: path-traversal selector is rejected before any path is built", async () => {
   // Given a findReportFile that would (via parseInt-based matching) resolve a
   // traversal-shaped selector to a real report, and a directory sentinel to
   // prove no scratch dir gets created for this input
@@ -115,7 +163,7 @@ test("resolvePdfPaths: path-traversal selector is rejected before any path is bu
   const findReportFile = () => join(root, "reports", "123-acme-2026-07-01.md");
   try {
     // When resolving paths for a crafted, non-canonical selector
-    const result = resolvePdfPaths("123/../../etc/passwd", "2026-07-26", root, findReportFile);
+    const result = await resolvePdfPaths("123/../../etc/passwd", "2026-07-26", root, findReportFile, codeRoot);
 
     // Then it fails closed with a clear error, never calling findReportFile or touching disk
     assert.equal(result.ok, false);
@@ -126,13 +174,13 @@ test("resolvePdfPaths: path-traversal selector is rejected before any path is bu
   }
 });
 
-test("resolvePdfPaths: no matching report -> ok:false, no directories created", () => {
+test("resolvePdfPaths: no matching report -> ok:false, no directories created", async () => {
   // Given a root where findReportFile never resolves
   const root = makeRoot();
   const findReportFile = () => null;
   try {
     // When resolving paths for a report that doesn't exist
-    const result = resolvePdfPaths("999", "2026-07-26", root, findReportFile);
+    const result = await resolvePdfPaths("999", "2026-07-26", root, findReportFile, codeRoot);
 
     // Then it fails with a user-facing error and never touches the filesystem
     assert.equal(result.ok, false);
@@ -142,66 +190,66 @@ test("resolvePdfPaths: no matching report -> ok:false, no directories created", 
   }
 });
 
-test("resolvePdfPaths: missing profile.yml falls back to the default candidate slug", () => {
+test("resolvePdfPaths: missing profile.yml falls back to the default candidate slug", async () => {
   // Given a root with a resolvable report but no profile.yml at all
   const root = makeRoot({ profileYaml: null });
   const findReportFile = (input) => (input === "5" ? join(root, "reports", "5-globex-2026-07-01.md") : null);
   try {
     // When resolving paths for report #5
-    const result = resolvePdfPaths("5", "2026-07-26", root, findReportFile);
+    const result = await resolvePdfPaths("5", "2026-07-26", root, findReportFile, codeRoot);
 
     // Then it still succeeds, using the "candidate" fallback slug
     assert.equal(result.ok, true);
     assert.equal(result.paths.reportNum, "005");
-    assert.equal(result.paths.finalPdf, join(root, "output", "005-cv-candidate-globex-2026-07-26.pdf"));
+    assert.equal(result.paths.finalPdf, join(root, "output", "005-globex-cv-candidate-2026-07-26.pdf"));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
 });
 
-test("resolvePdfPaths: malformed profile.yml falls back to the default candidate slug", () => {
+test("resolvePdfPaths: malformed profile.yml falls back to the default candidate slug", async () => {
   // Given a root with a resolvable report and an unparseable profile.yml
   const root = makeRoot({ profileYaml: "candidate: [unterminated" });
   const findReportFile = (input) => (input === "5" ? join(root, "reports", "5-globex-2026-07-01.md") : null);
   try {
     // When resolving paths for report #5
-    const result = resolvePdfPaths("5", "2026-07-26", root, findReportFile);
+    const result = await resolvePdfPaths("5", "2026-07-26", root, findReportFile, codeRoot);
 
     // Then it still succeeds, using the "candidate" fallback slug rather than throwing
     assert.equal(result.ok, true);
-    assert.equal(result.paths.finalPdf, join(root, "output", "005-cv-candidate-globex-2026-07-26.pdf"));
+    assert.equal(result.paths.finalPdf, join(root, "output", "005-globex-cv-candidate-2026-07-26.pdf"));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
 });
 
-test("resolvePdfPaths: report filename that doesn't match the expected pattern falls back to the default company slug", () => {
+test("resolvePdfPaths: report filename that doesn't match the expected pattern falls back to the default company slug", async () => {
   // Given findReportFile resolves to a filename that doesn't match ^\d+-(.+)-YYYY-MM-DD.md$
   const root = makeRoot();
   const findReportFile = (input) => (input === "7" ? join(root, "reports", "not-the-expected-shape.md") : null);
   try {
     // When resolving paths for report #7
-    const result = resolvePdfPaths("7", "2026-07-26", root, findReportFile);
+    const result = await resolvePdfPaths("7", "2026-07-26", root, findReportFile, codeRoot);
 
     // Then it still succeeds, using the "company" fallback slug
     assert.equal(result.ok, true);
-    assert.equal(result.paths.finalPdf, join(root, "output", "007-cv-jane-smith-company-2026-07-26.pdf"));
+    assert.equal(result.paths.finalPdf, join(root, "output", "007-company-cv-jane-smith-2026-07-26.pdf"));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
 });
 
-test("resolvePdfPaths: profile.yml present but candidate.full_name empty falls back to the default candidate slug", () => {
+test("resolvePdfPaths: profile.yml present but candidate.full_name empty falls back to the default candidate slug", async () => {
   // Given a profile.yml with a candidate block but no usable full_name
   const root = makeRoot({ profileYaml: 'candidate:\n  full_name: ""\n  email: "jane@example.com"\n' });
   const findReportFile = (input) => (input === "5" ? join(root, "reports", "5-globex-2026-07-01.md") : null);
   try {
     // When resolving paths for report #5
-    const result = resolvePdfPaths("5", "2026-07-26", root, findReportFile);
+    const result = await resolvePdfPaths("5", "2026-07-26", root, findReportFile, codeRoot);
 
     // Then it still succeeds, using the "candidate" fallback slug
     assert.equal(result.ok, true);
-    assert.equal(result.paths.finalPdf, join(root, "output", "005-cv-candidate-globex-2026-07-26.pdf"));
+    assert.equal(result.paths.finalPdf, join(root, "output", "005-globex-cv-candidate-2026-07-26.pdf"));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

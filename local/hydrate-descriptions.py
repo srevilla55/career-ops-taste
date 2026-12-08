@@ -27,7 +27,8 @@ from jobspy.glassdoor.constant import domains, headers
 import linkedin_requests
 from jobspy_fetch import load_search_config
 from jobspy.model import Country, DescriptionFormat, ScraperInput
-from jobspy.util import TLSRotating, create_session
+from jobspy.util import TLSRotating
+from jobspy_fetch import paced_glassdoor_session as create_session
 
 LINKEDIN_ID = re.compile(r"^https://(?:[\w-]+\.)?linkedin\.com/(?:comm/)?jobs/view/(?:[^/?#]*-)?(\d+)(?:[/?#]|$)", re.I)
 GLASSDOOR_ID = re.compile(r"[?&]jl=(\d+)")

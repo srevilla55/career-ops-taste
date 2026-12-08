@@ -39,7 +39,7 @@ FIXTURE_SEARCH = {
 
 def check():
     fetch.configure_search(FIXTURE_SEARCH)
-    assert importlib.metadata.version("python-jobspy") == "1.4.1"
+    assert importlib.metadata.version("python-jobspy") == "1.5.0"
     # Search and detail GETs share pacing; one 429 stops further network requests.
     clock = [0.0]
     requests_at = []
@@ -224,7 +224,7 @@ def check():
         old = datetime.now(timezone.utc) - timedelta(hours=72)
         cutoff = datetime.now(timezone.utc) - timedelta(hours=2)
         marker.write_text(old.isoformat() + '\n')
-        env = {k:v for k,v in os.environ.items() if k not in ('JOBSPY_HOURS', 'JOBSPY_LINKEDIN_DELAY', 'GMAIL_CLIENT_SECRET')}
+        env = {k:v for k,v in os.environ.items() if k not in ('JOBSPY_HOURS', 'JOBSPY_LINKEDIN_DELAY', 'GMAIL_CLIENT_SECRET', 'CAREER_OPS_SEARCH_CONFIG')}
         def window():
             return subprocess.run(['bash', str(script), '--since-last-scan'], env=env,
                                   capture_output=True, text=True)
@@ -261,6 +261,9 @@ def check():
         # A stale shared success must not stand in for this process's receipt.
         (root / 'local/source-health.json').write_text(json.dumps({
             'linkedin': {'status': 'healthy', 'requests_failed': 0, 'coverage_complete': True}}))
+        inherited_tmp = root / ('long-temp-path-' * 8)
+        inherited_tmp.mkdir()
+        env['TMPDIR'] = str(inherited_tmp)
         (root / 'local/apply-descriptions.mjs').write_text(
             'export function locationSlot() { return {present: false}; }\n')
         accepted.write_text(json.dumps({'status':'accepted_with_gaps', 'accepted_through':cutoff.isoformat()}))
@@ -272,16 +275,27 @@ def check():
 printf '%s\n' "$1" >> "$SCAN_FIXTURE_LOG"
 case "$1" in
   scan.mjs)
+    [ "${#TMPDIR}" -lt 32 ] || { echo 'TMPDIR too long' >&2; exit 2; }
+    unverified='[]'
+    partial='[]'
+    query_scoped='[]'
     case "$SCAN_FIXTURE_CASE" in
       ats-invalid) printf 'not JSON\n'; exit 0;;
+      ats-missing-partial)
+        printf '%s\n' '{"version":"careerops.scan.receipt@1","dry_run":false,"found":1,"added":1,"errors":[],"unverified_zero":[]}'
+        exit 0;;
+      ats-invalid-partial)
+        printf '%s\n' '{"version":"careerops.scan.receipt@1","dry_run":false,"found":1,"added":1,"errors":[],"unverified_zero":[],"partial":null}'
+        exit 0;;
       ats-error|ats-soft-error)
-        printf '%s\n' '{"version":"careerops.scan.receipt@1","dry_run":false,"found":1,"added":1,"errors":[{"company":"Fixture","error":"HTTP 200 returned HTML"}],"unverified_zero":[]}'
+        printf '%s\n' '{"version":"careerops.scan.receipt@1","dry_run":false,"found":1,"added":1,"errors":[{"company":"Fixture","error":"HTTP 200 returned HTML"}],"unverified_zero":[],"partial":[]}'
         [ "$SCAN_FIXTURE_CASE" = ats-error ] && exit 2
         exit 0;;
       ats-unverified) unverified='["Fixture"]';;
-      *) unverified='[]';;
+      ats-partial) partial='[{"company":"Fixture","reason":"page-cap","fetched":1}]';;
+      ats-query-scoped) query_scoped='[{"company":"Fixture","provider":"himalayas","config":"keywords","queries":["Backend"]}]';;
     esac
-    printf '{"version":"careerops.scan.receipt@1","dry_run":false,"found":1,"added":1,"errors":[],"unverified_zero":%s}\n' "$unverified"
+    printf '{"version":"careerops.scan.receipt@1","dry_run":false,"found":1,"added":1,"errors":[],"unverified_zero":%s,"partial":%s,"query_scoped":%s}\n' "$unverified" "$partial" "$query_scoped"
     exit 0;;
   local/ingest-jobspy.mjs)
     [ "$SCAN_FIXTURE_CASE" = ingest-error ] && exit 1
@@ -304,6 +318,10 @@ exec ''' + shutil.which('node') + ' "$@"\n')
         uv.write_text('''#!/usr/bin/env python3
 import datetime, json, os, pathlib, sys
 case = os.environ['SCAN_FIXTURE_CASE']
+if case == 'relative-config':
+    config = pathlib.Path(os.environ['CAREER_OPS_SEARCH_CONFIG'])
+    assert config.is_absolute(), 'wrapper must resolve the private config before changing cwd'
+    assert json.loads(config.read_text())['sites'] == ['indeed']
 if 'hydrate-descriptions.py' in sys.argv:
     with open(os.environ['SCAN_FIXTURE_LOG'], 'a') as log: log.write('repair:' + sys.stdin.read().replace('\\n', ',') + '\\n')
     print('[]')
@@ -321,6 +339,8 @@ if case == 'healthy-unknown-http-counts': health['indeed']['requests_failed'] = 
 if case == 'linkedin-not-selected':
     health['linkedin'] = {'status': 'healthy', 'requests_failed': 0, 'queries_failed': 0, 'coverage_complete': True}
 if case == 'jobspy-budget': health['linkedin']['coverage_complete'] = False
+if case == 'jobspy-scoped': health['linkedin']['configured_coverage_complete'] = False
+if case == 'jobspy-glassdoor-blocked': health['glassdoor'].update(status='degraded', coverage_complete=False)
 if case == 'missing-site': health.pop('linkedin')
 if case == 'legacy-health': health['linkedin'].pop('coverage_complete')
 if case != 'missing-health':
@@ -333,21 +353,29 @@ sys.exit(1 if case == 'jobspy-blocked' else 0)
         env['PATH'] = str(fake_bin) + os.pathsep + env['PATH']
         env['JOBSPY_SITES'] = 'indeed,linkedin'
         env['SCAN_FIXTURE_LOG'] = str(root / 'events.log')
-        for case in ('ats-error', 'ats-soft-error', 'ats-unverified', 'ats-invalid',
-                     'jobspy-blocked', 'jobspy-partial', 'jobspy-query-error', 'jobspy-query-counter-only', 'jobspy-budget', 'missing-health',
+        for case in ('ats-partial', 'ats-missing-partial', 'ats-invalid-partial',
+                     'ats-error', 'ats-soft-error', 'ats-unverified', 'ats-invalid',
+                     'jobspy-blocked', 'jobspy-partial', 'jobspy-query-error', 'jobspy-query-counter-only', 'jobspy-budget', 'jobspy-scoped', 'jobspy-glassdoor-blocked', 'missing-health',
                      'stale-health', 'missing-site', 'legacy-health', 'repair-fetch-error',
                      'repair-rate-limited', 'repair-apply-error', 'ingest-error'):
             env['SCAN_FIXTURE_CASE'] = case
+            env['JOBSPY_SITES'] = 'indeed,linkedin,glassdoor' if case == 'jobspy-glassdoor-blocked' else 'indeed,linkedin'
             Path(env['SCAN_FIXTURE_LOG']).write_text('')
             (root / 'data/pipeline.md').write_text(
                 '- [ ] local:jds/li.md | Fixture | Backend | note: src:linkedin lang:unknown url:https://www.linkedin.com/jobs/view/1\n'
                 '- [ ] local:jds/other.md | Fixture | Backend | note: src:indeed lang:unknown url:https://example.test/jobs/1\n'
                 if case.startswith('repair-') or case.startswith('jobspy-') else '')
+            if case == 'jobspy-glassdoor-blocked':
+                with (root / 'data/pipeline.md').open('a') as pipeline:
+                    pipeline.write('- [ ] local:jds/gd.md | Fixture | Backend | note: src:glassdoor lang:unknown url:https://www.glassdoor.es/job-listing/j?jl=123\n')
             result = window()
             assert result.returncode != 0, (case, result.stdout, result.stderr)
             assert marker.read_text().strip() == newer.isoformat(), case
             assert accepted.read_bytes() == accepted_before, case
             events = Path(env['SCAN_FIXTURE_LOG']).read_text().splitlines()
+            if case == 'ats-partial':
+                assert 'local/ingest-jobspy.mjs' in events, 'ATS partial coverage must retain healthy JobSpy results'
+                assert '1 partial boards' in result.stdout
             if case == 'jobspy-blocked':
                 assert 'local/ingest-jobspy.mjs' not in events
                 assert 'repair:https://example.test/jobs/1,' in events
@@ -358,11 +386,31 @@ sys.exit(1 if case == 'jobspy-blocked' else 0)
                 assert 'repair:https://example.test/jobs/1,' in events, 'query failure also defers LinkedIn repair'
             if case == 'jobspy-budget':
                 assert any(event.startswith('repair:https://www.linkedin.com/') for event in events)
+            if case == 'jobspy-glassdoor-blocked':
+                assert not any('glassdoor.es/' in event for event in events), 'blocked Glassdoor must not be retried by repair'
+        env['JOBSPY_SITES'] = 'indeed,linkedin'
         env['SCAN_FIXTURE_CASE'] = 'healthy-empty'
         (root / 'data/pipeline.md').write_text('')
         assert window().returncode == 0
         assert datetime.fromisoformat(marker.read_text().strip().replace('Z','+00:00')) > newer
         assert accepted.read_bytes() == accepted_before
+        env.pop('JOBSPY_SITES')
+        (root / 'local/search.json').write_text(json.dumps({**FIXTURE_SEARCH, 'sites': ['indeed']}))
+        env['SCAN_FIXTURE_CASE'] = 'healthy-empty'
+        configured = window()
+        assert configured.returncode == 0 and 'JobSpy (indeed,' in configured.stdout
+        env['CAREER_OPS_SEARCH_CONFIG'] = 'local/my-search.json'
+        (root / 'local/my-search.json').write_text(json.dumps({**FIXTURE_SEARCH, 'sites': ['indeed']}))
+        env['SCAN_FIXTURE_CASE'] = 'relative-config'
+        relative_config = window()
+        assert relative_config.returncode == 0, (relative_config.stdout, relative_config.stderr)
+        assert 'JobSpy (indeed,' in relative_config.stdout
+        env.pop('CAREER_OPS_SEARCH_CONFIG')
+        env['JOBSPY_SITES'] = 'indeed,linkedin'
+        env['SCAN_FIXTURE_CASE'] = 'ats-query-scoped'
+        scoped = window()
+        assert scoped.returncode == 0, 'completed intentional keyword scope is not a failed board'
+        assert '1 query-scoped boards' in scoped.stdout
         env['SCAN_FIXTURE_CASE'] = 'healthy-unknown-http-counts'
         assert window().returncode == 0, 'query success accepts unobserved HTTP counts without inventing them'
         env['SCAN_FIXTURE_CASE'] = 'linkedin-not-selected'
@@ -592,7 +640,30 @@ sys.exit(1 if case == 'jobspy-blocked' else 0)
             assert exc.code == 2
         assert requests.call_count == 0
         assert json.loads(output.getvalue()) == [{"job_url": "https://www.linkedin.com/jobs/view/1", "description": "Build APIs."}]
-    print("JobSpy 1.4.1 compatibility: PASS (offline parsers, pacing, fair pages, hard budgets, source receipts, resume and accepted cutoff)")
+    print("JobSpy 1.5.0 compatibility: PASS (offline parsers, pacing, fair pages, hard budgets, source receipts, resume and accepted cutoff)")
+
+
+def check_source_diagnostics():
+    """Detail warnings do not turn a successful search into failed coverage."""
+    warning = "could not read job page: https://example.test/jobs/1"
+    frame = pd.DataFrame([{"job_url": "https://example.test/jobs/1", "description": None}])
+    frame.attrs["warnings"] = {"indeed": [warning]}
+    old = {"status": "degraded", "checked_at": "2026-09-08T00:00:00+00:00"}
+    with tempfile.TemporaryDirectory() as tmp, \
+            patch.object(fetch, "HEALTH_FILE", Path(tmp) / "health.json"), \
+            patch.object(fetch, "QUERY_ERRORS", {}), \
+            patch.object(fetch, "QUERY_WARNINGS", {}, create=True), \
+            patch.object(fetch, "scrape_jobs", return_value=frame):
+        fetch.HEALTH_FILE.write_text(json.dumps({"glassdoor": old}))
+        rows = fetch.scrape_one("indeed", "engineer", "Madrid", 1, 24, False)
+        health = fetch.write_health(["indeed"], {"indeed": len(rows)}, {"indeed": 1})
+        assert health["indeed"].get("warnings") == [warning], "upstream detail warnings must be retained"
+        assert health["indeed"]["coverage_complete"] is True
+        assert health["indeed"]["queries_failed"] == 0
+        assert health["indeed"]["status"] == "healthy"
+        assert health["indeed"].get("checked_at") == health["_checked_at"]
+        assert health["glassdoor"] == old, "an unselected source must keep its original check timestamp"
+    print("Source diagnostics: PASS (detail warnings and per-source freshness)")
 
 
 def check_routine_resume():
@@ -716,5 +787,6 @@ if __name__ == "__main__":
     with patch.object(paced.time, "sleep", return_value=None), \
             patch.object(fetch, "load_search_config", return_value=FIXTURE_SEARCH), \
             patch.object(hydrate, "load_search_config", return_value={**FIXTURE_SEARCH, "country_indeed": "spain"}):
+        check_source_diagnostics()
         check()
         check_routine_resume()

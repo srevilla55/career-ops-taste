@@ -11,6 +11,8 @@ test('batch CV payloads and the canonical HTML/PDF bundle are report-scoped', ()
   for (const path of paths) {
     assert.match(path, /^cv-candidate-\{\{REPORT_NUM\}\}-\{company-slug\}/, `path without the report number: ${path}`);
   }
-  assert.match(prompt, /node application-artifacts\.mjs --report \{\{REPORT_NUM\}\}/);
+  assert.match(prompt, /validated JSON-file\s+command in `modes\/apply\.md`/);
+  assert.match(prompt, /"report":"\{\{REPORT_NUM\}\}"/);
+  assert.match(prompt, /Create missing\s+bundle directories with your file tools/);
   assert.match(prompt, /cv\.tailored\.html[\s\S]*cv\.tailored\.pdf[\s\S]*leaf filenames begin\s+with `\{\{REPORT_NUM\}\}`/);
 });

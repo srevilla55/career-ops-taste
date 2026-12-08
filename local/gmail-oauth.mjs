@@ -2,11 +2,12 @@
 // Google's installed-app flow: https://developers.google.com/identity/protocols/oauth2/native-app
 import { createServer } from 'node:http';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { isMainModule } from '../lib/is-main-module.mjs';
 import { getCareerOpsRoot } from '../path-resolver.mjs';
+import { renameSyncWithRetry } from '../lib/rename-retry.mjs';
 
 export const GMAIL_SCOPE = 'https://www.googleapis.com/auth/gmail.readonly';
 const TOKEN_URL = 'https://oauth2.googleapis.com/token';
@@ -56,7 +57,7 @@ export function saveCredentials(path, client, refreshToken) {
   const temp = `${path}.tmp-${randomBytes(12).toString('hex')}`;
   try {
     writeFileSync(temp, text, { mode: 0o600, flag: 'wx' });
-    renameSync(temp, path);
+    renameSyncWithRetry(temp, path);
     chmodSync(path, 0o600);
   } finally { try { unlinkSync(temp); } catch (err) { if (err.code !== 'ENOENT') throw err; } }
 }

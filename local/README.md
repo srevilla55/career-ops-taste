@@ -12,6 +12,9 @@ uv sync --project local --locked
 uv run --project local python local/jobspy_fetch.py --check-config
 ```
 
+The local Python pin selects Python 3.13 for the validated dependency wheels.
+It does not change your global Python installation.
+
 Replace every placeholder in `local/search.json`. The configuration selects
 `sites`, `hours_old`, `country_indeed`, exact `roles`, location `query`/`results`,
 optional `location_aliases`, and priority patterns. Four priority weights must
@@ -22,6 +25,8 @@ The Python config check makes no network requests. Missing, malformed, or
 placeholder targeting fails before JobSpy provider calls. Private search
 configuration can also be selected with `--config` or
 `CAREER_OPS_SEARCH_CONFIG`.
+The wrapper uses the configured `sites`. `JOBSPY_SITES` overrides them for one
+run without changing the private configuration.
 
 ## Discover
 
@@ -50,10 +55,24 @@ environment value wins. It never exports Gmail secrets to scraper children.
 Raw Python invocations use their environment or the default. A small clean
 diagnostic does not establish sustained freedom from throttling.
 
-Indeed and LinkedIn are the example defaults. Glassdoor and Google remain
-explicit diagnostic options, because previous provider failures do not justify
-routine retries. Some ATS feeds also cap results: useful rows are retained,
-and partial coverage remains visible.
+Indeed and LinkedIn are the example defaults. To enable Glassdoor, add
+`"glassdoor"` to the private `sites` array. Use `location_aliases` to translate
+your location queries for Glassdoor. A `null` alias skips an unsupported
+location and records the resulting gap. No candidate geography is built in.
+
+Glassdoor waits two seconds before each HTTP request and five seconds after
+each completed query. Automatic session retries are disabled. HTTP 401, 403,
+or 429 stops further Glassdoor requests, including JD repair. Source health
+separates supported queries, unsupported queries, detail warnings, and short
+JDs that still need repair. Unsupported configured queries prevent the wrapper
+from advancing its full-success marker.
+
+Google remains available for explicit probes. Some ATS feeds also cap results.
+The scanner retains useful rows and reports partial coverage. Himalayas can
+finish a configured keyword scope without claiming a complete worldwide feed.
+
+The wrapper gives provider subprocesses a short private directory under
+`/tmp`. This keeps Chromium socket paths within the operating system limit.
 
 ## Other stages
 
@@ -76,12 +95,16 @@ Source or fixture checks must not be confused with real evaluations.
 
 ```sh
 uv run --project local python local/test_jobspy_compat.py
+uv run --project local python local/test_glassdoor_scope.py
 node --test tests/jobspy-ingest.test.mjs
+node --test tests/jobspy-ingest-commit.test.mjs
 ```
 
 The integration check uses mocked providers and simulated pacing. It covers
 partial results, hard request limits, cooldowns, source receipts and resumable
 checkpoints without a live scraping test.
+The CLI regression also verifies real pipeline and history writes in isolated
+fixture directories, followed by an idempotent replay.
 
 `search.json`, `.env`, `.venv/`, caches, source-health receipts, cooldowns,
 checkpoints, canary runs, JDs, reports and generated output are never published.

@@ -8,7 +8,7 @@
  * discovery sources obey one config and one dedup key:
  *
  *   portals.yml title/location/age filters  → buildTitleFilter / buildLocationFilter
- *   dedup across scanner + JobSpy + tracker → loadSeenUrls / normalizeUrlForDedup
+ *   dedup across scanner + JobSpy + tracker → loadSeenUrls / seenJobKey
  *   pipeline + history row formats + locking→ appendToPipeline / appendToScanHistory
  *
  * The pipeline row points at a LOCAL JD file (`local:jds/jobspy/{slug}.md`),
@@ -33,11 +33,13 @@ import { loadYaml } from '../lib/yaml-document.mjs';
 import {
   loadSeenUrls,
   normalizeUrlForDedup,
+  seenJobKey,
   buildTitleFilter,
   buildLocationFilter,
   buildPostingAgeFilter,
   appendToPipeline,
   appendToScanHistory,
+  safePostingUrl,
   sanitizeMarkdownField,
 } from '../scan.mjs';
 import { fingerprintText } from '../fingerprint-core.mjs';
@@ -141,7 +143,10 @@ const EN_STOPWORDS = /\b(?:the|and|for|with|you|your|our|are|will|have|this|that
  * 'en' that could produce an English CV for a Spanish role.
  * @returns {'es'|'en'|'mixed'|'unknown'}
  */
-export function jdLanguage(description) {
+export function jdLanguage(description, postingUrl = '') {
+  // Glassdoor sometimes supplies only metadata; keep it eligible for JD repair.
+  if (/^https?:\/\/(?:www\.)?glassdoor\.[^/]+\//i.test(postingUrl)
+      && String(description || '').trim().length < 300) return 'unknown';
   return description && description.trim() ? detectLanguage(description) : 'unknown';
 }
 
@@ -211,7 +216,7 @@ export function normalizeRow(row) {
   const url = String(row.job_url || '').trim();
   const title = String(row.title || '').trim();
   const company = String(row.company || '').trim();
-  if (!url || !title) return null;
+  if (!url || safePostingUrl(url) !== url || !title) return null;
   return {
     url,
     applyUrl: String(row.job_url_direct || '').trim() || undefined,
@@ -304,7 +309,7 @@ export function dedupeBatch(offers, priority = ACTIVE_PRIORITY) {
   const byUrl = new Map();
   const urlDupes = [];
   for (const o of offers) {
-    const key = normalizeUrlForDedup(o.url);
+    const key = seenJobKey(o.url);
     const prev = byUrl.get(key);
     if (!prev) { byUrl.set(key, o); continue; }
     if ((o.description?.length || 0) > (prev.description?.length || 0)) {
@@ -409,7 +414,7 @@ async function main(argv) {
     ? pipelineRoleKeys(readFileSync(pipelinePath, 'utf-8'))
     : new Set();
 
-  const stats = { raw: rows.length, malformed: 0, batchDupes: 0, title: 0, location: 0, age: 0, seen: 0, queued: 0, added: 0 };
+  const stats = { raw: rows.length, malformed: 0, batchDupes: 0, title: 0, location: 0, age: 0, seen: 0, queued: 0, added: 0, notWritten: 0 };
 
   // Per-site breakdown. The aggregate line hides the interesting question —
   // "why did only 13 of 203 Glassdoor rows survive?" — and answering it used to
@@ -417,7 +422,7 @@ async function main(argv) {
   const perSite = new Map();
   const bump = (site, key, n = 1) => {
     if (!perSite.has(site)) {
-      perSite.set(site, { raw: 0, dupe: 0, title: 0, location: 0, age: 0, seen: 0, queued: 0, added: 0 });
+      perSite.set(site, { raw: 0, dupe: 0, title: 0, location: 0, age: 0, seen: 0, queued: 0, added: 0, notWritten: 0 });
     }
     perSite.get(site)[key] += n;
   };
@@ -442,7 +447,7 @@ async function main(argv) {
     // object made it silently return true for everything (scan.mjs:2320 gets
     // this right). max_posting_age_days was a dead knob until this line.
     if (!filters.age(o.postedAt)) { stats.age++; bump(o.site, 'age'); continue; }
-    if (seen.has(normalizeUrlForDedup(o.url))) { stats.seen++; bump(o.site, 'seen'); continue; }
+    if (seen.has(seenJobKey(o.url))) { stats.seen++; bump(o.site, 'seen'); continue; }
     // Same role, already in the queue under a different URL from an earlier run.
     if (queuedRoles.has(roleKey(o))) {
       stats.queued++; bump(o.site, 'queued'); collapsed.push(o); continue;
@@ -458,7 +463,7 @@ async function main(argv) {
   const offers = [];
   for (const o of kept) {
     const slug = jobSlug(o);
-    const lang = jdLanguage(o.description);
+    const lang = jdLanguage(o.description, o.url);
     if (!dryRun) {
       mkdirSync(JD_DIR, { recursive: true });
       writeFileSync(path.join(JD_DIR, `${slug}.md`), renderJd(o, lang), 'utf-8');
@@ -473,12 +478,12 @@ async function main(argv) {
       fingerprint: fingerprintText(o.description),
       note: `prio ${o.prio.toFixed(2)} src:${o.site} lang:${lang} url:${o.url}`,
     });
-    stats.added++;
-    bump(o.site, 'added');
   }
 
   if (dryRun) {
     for (const o of offers) {
+      stats.added++;
+      bump(o.site, 'added');
       console.log(`${o.prio.toFixed(2)}  ${o.site.padEnd(10)} ${o.company} — ${o.title} — ${o.location}`);
     }
   } else if (offers.length) {
@@ -486,25 +491,35 @@ async function main(argv) {
     // Pipeline row: local JD ref. History row: the REAL url — that is the
     // durable dedup key shared with scan.mjs, so the same posting found later
     // on Greenhouse is recognized as already seen.
-    await appendToPipeline(offers.map(o => ({ ...o, url: o.pipelineUrl })));
-    appendToScanHistory(offers, today);
+    // Commit one offer at a time so per-source counts and history reflect the writer's result.
+    for (const o of offers) {
+      const written = await appendToPipeline([{ ...o, url: o.pipelineUrl, _remote_url: o.url }]);
+      if (!written) {
+        stats.notWritten++;
+        bump(o.site, 'notWritten');
+        continue;
+      }
+      stats.added += written;
+      bump(o.site, 'added', written);
+      await appendToScanHistory([o], today);
+    }
     // The geo-variant URLs we collapsed away are the SAME job. Record them so
     // the next run dedup-skips them instead of promoting one into the winner's
     // place once the winner itself is already-seen.
-    if (collapsed.length) appendToScanHistory(collapsed, today, 'duplicate_posting');
+    if (stats.added && collapsed.length) await appendToScanHistory(collapsed, today, 'duplicate_posting');
   }
 
   console.error(
-    `ingest-jobspy: ${stats.raw} raw → ${stats.added} added  ` +
+    `ingest-jobspy: ${stats.raw} raw → ${stats.added} ${dryRun ? 'would add' : 'added'}  ` +
     `(malformed ${stats.malformed}, batch-dupes ${stats.batchDupes}, ` +
     `title ${stats.title}, location ${stats.location}, age ${stats.age}, ` +
-    `already-seen ${stats.seen}, already-queued ${stats.queued})`
+    `already-seen ${stats.seen}, already-queued ${stats.queued}, not-written ${stats.notWritten})`
   );
   for (const [site, s] of [...perSite].sort((a, b) => b[1].raw - a[1].raw)) {
     console.error(
-      `  ${site.padEnd(10)} ${String(s.raw).padStart(4)} raw → ${String(s.added).padStart(3)} added ` +
+      `  ${site.padEnd(10)} ${String(s.raw).padStart(4)} raw → ${String(s.added).padStart(3)} ${dryRun ? 'would add' : 'added'} ` +
       `(dupe ${s.dupe}, title ${s.title}, location ${s.location}, age ${s.age}, ` +
-      `seen ${s.seen}, queued ${s.queued})`
+      `seen ${s.seen}, queued ${s.queued}, not-written ${s.notWritten})`
     );
   }
 }

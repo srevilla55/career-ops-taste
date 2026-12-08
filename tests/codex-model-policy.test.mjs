@@ -22,7 +22,7 @@ try {
     const fixture = mkdtempSync(join(work, 'run-'));
     for (const dir of ['batch', 'config', 'data', 'jds', 'bin', 'lib', 'templates', 'local/orchestration']) mkdirSync(join(fixture, dir), { recursive: true });
     copyFileSync(join(root, 'templates/states.yml'), join(fixture, 'templates/states.yml'));
-    for (const file of ['batch/codex-runner.sh', 'reserve-report-num.mjs', 'tracker-utils.mjs', 'tracker-parse.mjs', 'tracker-aliases.json', 'pipeline-lock.mjs', 'path-resolver.mjs', 'lib/is-main-module.mjs', 'lib/cli-flags.mjs', 'check-jd-archive.mjs', 'jd-capture.mjs', 'analyze-patterns.mjs', 'funnel-stages.mjs', 'ats-vendor.mjs', 'url-key.mjs', 'lib/local-today.mjs', 'local/orchestration/fix-report-urls.mjs', 'validate-batch-artifacts.mjs']) {
+    for (const file of ['batch/codex-runner.sh', 'reserve-report-num.mjs', 'tracker-utils.mjs', 'tracker-parse.mjs', 'tracker-aliases.json', 'pipeline-lock.mjs', 'path-resolver.mjs', 'lib/is-main-module.mjs', 'lib/cli-flags.mjs', 'check-jd-archive.mjs', 'jd-capture.mjs', 'analyze-patterns.mjs', 'funnel-stages.mjs', 'ats-vendor.mjs', 'url-key.mjs', 'himalayas-posting.mjs', 'lib/local-today.mjs', 'local/orchestration/fix-report-urls.mjs', 'validate-batch-artifacts.mjs']) {
       copyFileSync(join(root, file), join(fixture, file));
     }
     cpSync(join(root, 'lib'), join(fixture, 'lib'), { recursive: true });

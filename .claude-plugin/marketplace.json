@@ -2,7 +2,7 @@
   "name": "career-ops",
   "metadata": {
     "description": "Privacy-clean Career-Ops starter with dashboard and resumable discovery workflows",
-    "version": "1.39.0"
+    "version": "1.41.0"
   },
   "owner": {
     "name": "santifer",
@@ -14,7 +14,7 @@
       "source": "./",
       "description": "Privacy-clean Career-Ops starter with dashboard and resumable discovery workflows",
       "category": "productivity",
-      "version": "1.39.0"
+      "version": "1.41.0"
     }
   ]
 }

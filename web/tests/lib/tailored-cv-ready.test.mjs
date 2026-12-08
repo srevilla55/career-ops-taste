@@ -9,7 +9,7 @@ test("an indexed file is ready even when the name list is empty", () => {
 test("a cv file whose name matches the company is ready", () => {
   assert.equal(
     tailoredCvOnDisk({
-      filenames: ["notes.txt", "cv-sundial-pharmacy-2026-01-02.pdf"],
+      filenames: ["notes.txt", "018-sundial-pharmacy-cv-candidate-2026-01-02.pdf"],
       company: "Sundial Pharmacy",
     }),
     true,
@@ -19,7 +19,7 @@ test("a cv file whose name matches the company is ready", () => {
 test("a tracker mark is not a file, and another company's cv is not this one", () => {
   assert.equal(tailoredCvOnDisk({ filenames: ["cv-other-co.pdf"], company: "Sundial Pharmacy" }), false);
   assert.equal(tailoredCvOnDisk({ filenames: [], company: "Sundial Pharmacy" }), false);
-  assert.equal(tailoredCvOnDisk({ filenames: ["cv-sundial-pharmacy.pdf"], company: "" }), false);
+  assert.equal(tailoredCvOnDisk({ filenames: ["018-sundial-pharmacy-cv-candidate-2026-01-02.pdf"], company: "" }), false);
 });
 
 test("a missing file tells the reader to generate one", () => {
@@ -30,11 +30,11 @@ test("a missing file tells the reader to generate one", () => {
 test("a rejected index row is not rescued by a matching name", () => {
   // /api/cv-pdf answers 404 for a rejected row and never tries names.
   assert.equal(
-    tailoredCvOnDisk({ indexStatus: "rejected", filenames: ["cv-sundial-pharmacy.pdf"], company: "Sundial Pharmacy" }),
+    tailoredCvOnDisk({ indexStatus: "rejected", filenames: ["018-sundial-pharmacy-cv-candidate-2026-01-02.pdf"], company: "Sundial Pharmacy" }),
     false,
   );
   assert.equal(
-    tailoredCvOnDisk({ indexStatus: "not-found", filenames: ["cv-sundial-pharmacy.pdf"], company: "Sundial Pharmacy" }),
+    tailoredCvOnDisk({ indexStatus: "not-found", filenames: ["018-sundial-pharmacy-cv-candidate-2026-01-02.pdf"], company: "Sundial Pharmacy" }),
     true,
   );
 });

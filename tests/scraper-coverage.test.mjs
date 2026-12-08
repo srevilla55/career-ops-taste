@@ -82,11 +82,12 @@ provider.fetch = async entry => {
         cwd: dataRoot, encoding: 'utf8', timeout: 30_000,
         env: { ...process.env, CAREER_OPS_ROOT: dataRoot, CAREER_OPS_DATA_DIR: '', CAREER_OPS_PROFILE: join(dataRoot, 'config/profile.yml'), CAREER_OPS_PORTALS: join(dataRoot, 'portals.yml'), CAREER_OPS_PIPELINE: join(dataRoot, 'data/pipeline.md'), CAREER_OPS_SCAN_HISTORY: join(dataRoot, 'data/scan-history.tsv'), FIXTURE_COVERAGE: kind || '' },
       });
-      assert.equal(result.status, kind ? 2 : 0, result.stderr);
+      assert.equal(result.status, 0, result.stderr);
       const receipt = JSON.parse(result.stdout);
       assert.equal(receipt.found, 2);
       assert.equal(receipt.added, 2);
-      assert.deepEqual(receipt.errors, kind ? [{ company: 'Partial', error: `workday: incomplete coverage (${kind})` }] : []);
+      assert.deepEqual(receipt.errors, []);
+      assert.deepEqual(receipt.partial, kind ? [{ company: 'Partial', reason: kind }] : []);
       const pipeline = readFileSync(join(dataRoot, 'data/pipeline.md'), 'utf8');
       assert.match(pipeline, /complete\.wd5/);
       assert.match(pipeline, /partial\.wd5/);

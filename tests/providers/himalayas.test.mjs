@@ -53,7 +53,7 @@ try {
       },
       {
         title: 'Off Host Role',
-        companyName: 'Bad Co',
+        companyName: 'Employer Co',
         locationRestrictions: ['Remote'],
         applicationLink: 'https://example.com/companies/bad/jobs/off-host',
       },
@@ -73,8 +73,8 @@ try {
   };
   const jobs = parseHimalayasResponse(sample);
 
-  if (jobs.length === 2) pass('parseHimalayasResponse keeps 2 jobs (drops missing/off-host/http/blank-title rows)');
-  else fail(`parseHimalayasResponse returned ${jobs.length} jobs (expected 2)`);
+  if (jobs.length === 3) pass('parseHimalayasResponse keeps HTTPS employer links and drops missing/http/blank-title rows');
+  else fail(`parseHimalayasResponse returned ${jobs.length} jobs (expected 3)`);
 
   if (jobs[0]?.title === 'Staff AI Engineer' && jobs[0]?.company === 'Acme Labs') {
     pass('parseHimalayasResponse trims title and companyName');
@@ -88,16 +88,38 @@ try {
     fail(`row 0 location = ${JSON.stringify(jobs[0]?.location)}`);
   }
 
+  const locationCases = [
+    ['explicit empty array', [], 'Remote (worldwide)'],
+    ['missing field', undefined, ''],
+    ['null field', null, ''],
+    ['non-array string', 'Worldwide', ''],
+    ['non-array object', {}, ''],
+    ['invalid nonempty array', [null, 42, {}], ''],
+    ['blank nonempty array', ['', '  '], ''],
+    ['valid country list', [' United States ', 'Canada'], 'United States, Canada'],
+    ['mixed valid and invalid entries', [' Bangladesh ', null, ''], 'Bangladesh'],
+  ];
+  for (const [name, restriction, expected] of locationCases) {
+    const item = {
+      title: 'Location fixture',
+      applicationLink: 'https://himalayas.app/companies/fixture/jobs/location',
+      ...(restriction === undefined ? {} : { locationRestrictions: restriction }),
+    };
+    const actual = parseHimalayasResponse({ jobs: [item] })[0]?.location;
+    if (actual === expected) pass(`parseHimalayasResponse location: ${name}`);
+    else fail(`location ${name}: ${JSON.stringify(actual)} (expected ${JSON.stringify(expected)})`);
+  }
+
   if (jobs[0]?.url === 'https://himalayas.app/companies/acme-labs/jobs/staff-ai-engineer') {
     pass('parseHimalayasResponse maps applicationLink to url');
   } else {
     fail(`row 0 url = ${JSON.stringify(jobs[0]?.url)}`);
   }
 
-  if (jobs[0]?.postedAt === 1782538666 * 1000) {
-    pass('parseHimalayasResponse converts epoch seconds pubDate -> postedAt ms');
+  if (jobs[0]?.updatedAt === 1782538666 * 1000 && jobs[0]?.postedAt === undefined) {
+    pass('parseHimalayasResponse converts pubDate to updatedAt without claiming a publication date');
   } else {
-    fail(`row 0 postedAt = ${JSON.stringify(jobs[0]?.postedAt)}`);
+    fail(`row 0 updatedAt = ${JSON.stringify(jobs[0]?.updatedAt)}, postedAt = ${JSON.stringify(jobs[0]?.postedAt)}`);
   }
 
   if (jobs[1]?.url === 'https://himalayas.app/companies/fallback-co/jobs/product-manager') {
@@ -106,10 +128,10 @@ try {
     fail(`row 1 url = ${JSON.stringify(jobs[1]?.url)}`);
   }
 
-  if (jobs[1]?.postedAt === Date.parse('2026-01-02T09:00:00Z')) {
-    pass('parseHimalayasResponse parses string pubDate -> postedAt');
+  if (jobs[1]?.updatedAt === Date.parse('2026-01-02T09:00:00Z')) {
+    pass('parseHimalayasResponse parses string pubDate -> updatedAt');
   } else {
-    fail(`row 1 postedAt = ${JSON.stringify(jobs[1]?.postedAt)}`);
+    fail(`row 1 updatedAt = ${JSON.stringify(jobs[1]?.updatedAt)}`);
   }
 
   if (parseHimalayasResponse({}).length === 0 && parseHimalayasResponse(null).length === 0) {

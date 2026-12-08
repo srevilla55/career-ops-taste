@@ -35,7 +35,7 @@ try {
   mkdirSync(join(work, 'jds'));
   mkdirSync(join(work, 'batch/tracker-additions'), { recursive: true });
   // Real completion validator, public source dependencies and fictional data only.
-  for (const name of ['validate-batch-artifacts.mjs', 'check-jd-archive.mjs', 'jd-capture.mjs', 'analyze-patterns.mjs', 'ats-vendor.mjs', 'url-key.mjs', 'tracker-parse.mjs', 'tracker-utils.mjs', 'path-resolver.mjs', 'pipeline-lock.mjs', 'tracker-aliases.json', 'funnel-stages.mjs']) copyFileSync(join(ROOT, name), join(work, name));
+  for (const name of ['validate-batch-artifacts.mjs', 'check-jd-archive.mjs', 'jd-capture.mjs', 'analyze-patterns.mjs', 'ats-vendor.mjs', 'url-key.mjs', 'himalayas-posting.mjs', 'tracker-parse.mjs', 'tracker-utils.mjs', 'path-resolver.mjs', 'pipeline-lock.mjs', 'tracker-aliases.json', 'funnel-stages.mjs']) copyFileSync(join(ROOT, name), join(work, name));
   cpSync(join(ROOT, 'lib'), join(work, 'lib'), { recursive: true });
   mkdirSync(join(work, 'templates'));
   copyFileSync(join(ROOT, 'templates/states.yml'), join(work, 'templates/states.yml'));

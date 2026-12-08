@@ -29,15 +29,31 @@ This path check does not replace content/secret review.
 
 ## Baseline and retained improvements
 
-This update uses [Career-Ops 1.39.0 / web 0.17.0 at
-d3fc7d1b2766ca0cc46ca87f2ac92561f00c550d](https://github.com/career-ops-hq/career-ops/tree/d3fc7d1b2766ca0cc46ca87f2ac92561f00c550d)
-and [JobSpy 1.4.1](https://github.com/speedyapply/JobSpy/releases/tag/v1.4.1).
+This update uses [Career-Ops 1.41.0 / web 0.19.0 at
+22a615dd3907d924bbb2995dbe76f64056a73f2e](https://github.com/career-ops-hq/career-ops/tree/22a615dd3907d924bbb2995dbe76f64056a73f2e)
+and [JobSpy 1.5.0](https://github.com/speedyapply/JobSpy/releases/tag/v1.5.0).
+The web dependency pin includes Next.js 16.4.6.
 
 Retained improvements include strict ATS host parsing, Workday result-cap and
 pagination coverage reporting, paced cards-only LinkedIn discovery, resumable
 checkpoints, conservative JD repair, authenticated Gmail-alert ingestion,
 backend-owned dashboard report/PDF persistence, and one-page A4 safeguards.
 Candidate-specific searches and historical one-off diagnostics are excluded.
+
+The scraper update adds paced Himalayas keyword pagination, explicit trusted
+Eightfold PCSX endpoints, safer Workday date handling, and durable JobSpy ingest.
+Optional Glassdoor searches use private location mappings, paced requests and
+stop rules for HTTP 401, 403 and 429. Unsupported queries, pagination caps and
+rate limits preserve partial results without advancing the full-success cutoff.
+These changes do not guarantee complete coverage or remove LinkedIn throttling.
+
+Scrapling was not added. The bounded comparison for this update found no extra
+valid pages and did not meet the threshold of a repeatable 20% latency improvement.
+Private benchmark inputs, scan receipts and candidate search outcomes stay out
+of this repository.
+
+Run checks against the final publication tree. Passing checks in a personal
+working checkout do not verify the imported source or the fork's configuration.
 
 ## Automation
 

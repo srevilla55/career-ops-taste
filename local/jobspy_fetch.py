@@ -8,11 +8,10 @@ primitives so both discovery sources obey one config.
 One scrape_jobs() call per site keeps source counts and failures independent.
 Per-site isolation means a broken LinkedIn costs LinkedIn only.
 
-Glassdoor remains quarantined from defaults after the earlier blocked-endpoint
-failure. A small successful probe does not establish sustained health. Probe it
-with `--sites glassdoor`. JobSpy 1.4 exposes source failures in DataFrame attrs.
-Google is also omitted from the example configuration after empty-response
-failures. Explicit health probes can select either provider with `--sites`.
+Glassdoor is opt-in. Configure its locations in the private search file.
+Unsupported locations and missing descriptions remain visible in source health.
+JobSpy exposes search errors and detail warnings in DataFrame attrs.
+Google is also omitted from the example defaults after empty-response failures.
 
 Usage:
     uv run jobspy_fetch.py                 # full matrix -> JSON array on stdout
@@ -30,10 +29,13 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import jobspy
+import jobspy.glassdoor as glassdoor
+from curl_cffi.requests import RetryStrategy
 from jobspy import scrape_jobs
 import linkedin_requests
 
@@ -44,9 +46,32 @@ jobspy.SCRAPER_MAPPING[Site.LINKEDIN] = linkedin_requests.LinkedIn
 HERE = Path(__file__).resolve().parent
 HEALTH_FILE = HERE / "source-health.json"
 QUERY_ERRORS = {}
+QUERY_WARNINGS = {}
+GLASSDOOR_BLOCKED = None
+GLASSDOOR_SESSION_FACTORY = glassdoor.create_session
 
-# Glassdoor and Google are omitted on purpose — see the module docstring. Both
-# remain selectable by name for explicit health probes.
+
+def paced_glassdoor_session(*args, **kwargs):
+    session = GLASSDOOR_SESSION_FACTORY(*args, **kwargs)
+    # https://github.com/lexiforest/curl_cffi/blob/main/docs/quick_start.rst
+    session.retry = RetryStrategy(count=0)
+    request = session.request
+    def paced(*request_args, **request_kwargs):
+        global GLASSDOOR_BLOCKED
+        if GLASSDOOR_BLOCKED is not None:
+            raise RuntimeError(f"Glassdoor paused after HTTP {GLASSDOOR_BLOCKED}")
+        time.sleep(2)
+        response = request(*request_args, **request_kwargs)
+        if response.status_code in (401, 403, 429):
+            GLASSDOOR_BLOCKED = response.status_code
+        return response
+    session.request = paced
+    return session
+
+
+glassdoor.create_session = paced_glassdoor_session
+
+# Candidate source selection comes from the private search configuration.
 SITES = ["indeed", "linkedin"]
 
 # Candidate targeting is private configuration, never a baked-in search matrix.
@@ -250,6 +275,7 @@ def scrape_one(site, role, location, wanted, hours, verbose, li_desc=True, offse
         error = df.attrs.get("errors", {}).get(site)
         if error:
             QUERY_ERRORS.setdefault(site, []).append(error)
+        QUERY_WARNINGS.setdefault(site, []).extend(df.attrs.get("warnings", {}).get(site, []))
     if df is None or df.empty:
         return []
 
@@ -270,14 +296,16 @@ def scrape_one(site, role, location, wanted, hours, verbose, li_desc=True, offse
 
 
 def write_health(sites, rows_per_site, searches_per_site, failures=None,
-                 coverage=None, skipped=None, requests_attempted=None, receipt=None, request_log=None):
+                 coverage=None, skipped=None, requests_attempted=None, receipt=None, request_log=None,
+                 query_matrix=None, result_rows=None):
     """Per-source health, so 'did Glassdoor break again?' needs no log reading."""
     try:
         previous = json.loads(HEALTH_FILE.read_text())
     except (OSError, ValueError):
         previous = {}
 
-    today = datetime.now(timezone.utc).date().isoformat()
+    checked_at = datetime.now(timezone.utc).isoformat()
+    today = checked_at[:10]
     health = {}
     for site in sites:
         rows = rows_per_site.get(site, 0)
@@ -296,6 +324,8 @@ def write_health(sites, rows_per_site, searches_per_site, failures=None,
             "requests_failed": failed,
             "requests_attempted": (requests_attempted or {}).get(site),
             "queries_failed": len(errors),
+            "warnings": list(dict.fromkeys(QUERY_WARNINGS.get(site, []))),
+            "checked_at": checked_at,
             "searches_skipped": (skipped or {}).get(site, 0),
             "coverage_complete": complete and not errors and not failed,
             "reason": ("; ".join(dict.fromkeys(errors)) if errors else
@@ -310,11 +340,31 @@ def write_health(sites, rows_per_site, searches_per_site, failures=None,
                                                   and "cards_received" not in r for r in request_log)
                                        else sum(r.get("cards_received", 0) for r in request_log)),
                 last_request=request_log[-1] if request_log else None)
+        if site == "glassdoor" and query_matrix is not None:
+            unsupported = [{"role": role, "location": location}
+                           for role, location, _ in query_matrix if location_for(site, location) is None]
+            locations = list(dict.fromkeys(location_for(site, location)
+                                          for _, location, _ in query_matrix
+                                          if location_for(site, location) is not None))
+            site_rows = [row for row in result_rows or [] if row.get("site") == site]
+            incomplete = {row["job_url"]: {
+                "job_url": row["job_url"],
+                "description_chars": len((row.get("description") or "").strip()),
+                "reason": "Short or missing JD; liveness unconfirmed; repair needed",
+            } for row in site_rows if row.get("job_url") and len((row.get("description") or "").strip()) < 300}
+            health[site].update(
+                query_scoped=True, coverage_scope={"locations": locations},
+                searches_configured=len(query_matrix),
+                searches_supported=len(query_matrix) - len(unsupported),
+                searches_unsupported=len(unsupported), unsupported_queries=unsupported,
+                configured_coverage_complete=health[site]["coverage_complete"] and not unsupported,
+                full_jd_rows=sum(len((row.get("description") or "").strip()) >= 300 for row in site_rows),
+                jds_needing_repair=list(incomplete.values()))
     # Sites not scraped this run keep whatever we knew about them.
     for site, prev in previous.items():
         health.setdefault(site, prev)
     health["_checked"] = today
-    health["_checked_at"] = datetime.now(timezone.utc).isoformat()
+    health["_checked_at"] = checked_at
     try:
         HEALTH_FILE.write_text(json.dumps(health, indent=2) + "\n")
     except OSError as exc:
@@ -325,6 +375,7 @@ def write_health(sites, rows_per_site, searches_per_site, failures=None,
 
 
 def main():
+    global GLASSDOOR_BLOCKED
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", type=Path, help="private search JSON; defaults to local/search.json")
     ap.add_argument("--check-config", action="store_true", help="validate configuration without network requests")
@@ -363,6 +414,8 @@ def main():
     if args.linkedin_state is not None and args.li_desc:
         ap.error("--linkedin-state requires cards-only discovery")
     QUERY_ERRORS.clear()
+    QUERY_WARNINGS.clear()
+    GLASSDOOR_BLOCKED = None
     linkedin_requests.SEARCH_SINCE = datetime.now(timezone.utc) - timedelta(hours=args.hours)
     linkedin_requests.load_saved_details()
 
@@ -392,7 +445,12 @@ def main():
         for site in sites:
             site_location = location_for(site, location)
             if site_location is None:
+                skipped[site] += 1
                 continue  # this site has no sensible index for this location
+            if site == "glassdoor" and GLASSDOOR_BLOCKED is not None:
+                skipped[site] += 1
+                coverage[site] = False
+                continue
             # Longer windows need more result pages, or the newest roles crowd out older matches.
             expanded_wanted = wanted * max(1, (args.hours + HOURS_OLD - 1) // HOURS_OLD)
             if site == "linkedin":
@@ -404,6 +462,11 @@ def main():
                              not args.quiet, args.li_desc)
             rows_per_site[site] += len(got)
             out.extend(got)
+            if site == "glassdoor":
+                if GLASSDOOR_BLOCKED is not None:
+                    coverage[site] = False
+                else:
+                    time.sleep(5)
 
     # Search every query once before paginating any of them. Detail GETs happen
     # after canonical ingest filters, in the existing repair stage.
@@ -425,7 +488,8 @@ def main():
 
     health = write_health(sites, rows_per_site, searches_per_site, failures, coverage, skipped,
                           {"linkedin": linkedin_requests.REQUEST_ATTEMPTS - requests_before},
-                          args.health_file, linkedin_requests.REQUESTS[request_log_start:])
+                          args.health_file, linkedin_requests.REQUESTS[request_log_start:],
+                          query_matrix=matrix, result_rows=out)
 
     json.dump(out, sys.stdout)
     # Exit 0 as long as anything came back; the orchestrator decides what to do

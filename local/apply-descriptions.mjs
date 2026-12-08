@@ -168,7 +168,7 @@ function main(argv) {
     let newRow = hit.line;
 
     if (description) {
-      const lang = jdLanguage(description);
+      const lang = jdLanguage(description, url);
       const withBody = rewriteJd(updated, description, lang);
       // No `## Description` heading means this is not a file we wrote. Skip it
       // rather than append and corrupt something we do not understand.
