@@ -77,6 +77,13 @@ the existing failure path applies. `--rate-limit-sleep 0` and session-limit
 pauses retain their existing behavior. Actual waits appear in the console and
 the `rate_limited` state note; the TSV schema is unchanged.
 
+For an evaluation-only run, pass `--skip-pdf`. The runner sends one stable
+A–G prompt and the exact per-job JD. It appends the preserved JD and writes the
+report and tracker row after validating the worker result. Use
+`<!-- package-only:start -->` and `<!-- package-only:end -->` on their own lines
+in `modes/_custom.md` to omit packaging-only instructions. Keep evaluation
+rules and candidate evidence outside those markers.
+
 ### Checking progress
 
 | Flag | Description |

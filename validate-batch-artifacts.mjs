@@ -7,6 +7,7 @@ import { parseMachineSummary } from './analyze-patterns.mjs';
 import { normalizeUrl } from './url-key.mjs';
 import { originalUrlFrom } from './jd-capture.mjs';
 import { resolveTsvColumns, SCORE_CELL_RE, normalizeTextKey } from './tracker-parse.mjs';
+import { JD_HEADING_RE } from './lib/jd-archive-section.mjs';
 import { isMainModule } from './lib/is-main-module.mjs';
 export function validateBatchArtifacts(root, num, id, queueUrl, score, jdFile) {
   const files = readdirSync(join(root, 'reports')).filter(f => f.startsWith(num + '-') && f.endsWith('.md') && !f.endsWith('-RESERVED.md'));
@@ -22,6 +23,16 @@ export function validateBatchArtifacts(root, num, id, queueUrl, score, jdFile) {
   if (missing.length || duplicates.length || unknown.length || map.url == null || map.notes == null || row.length !== labels.length) throw Error('invalid tracker addition header or row');
   if (Number(row[map.num]) !== Number(num) || !row[map.report].includes('reports/' + files[0]) || !SCORE_CELL_RE.test(row[map.score])) throw Error('tracker addition disagrees with this report reservation');
   const content = readFileSync(join(root, 'reports', files[0]), 'utf8');
+  if (Number(row[map.score].split('/')[0]) !== Number(score)) throw Error('tracker score disagrees with the worker score');
+  validateEvaluationContent(content, { score, company: row[map.company], role: row[map.role] });
+  const expectedUrl = queueUrl.startsWith('local:') ? (originalUrlFrom(readFileSync(jdFile, 'utf8')) || queueUrl) : queueUrl;
+  const reportUrl = content.match(/^\*\*URL:\*\*\s*(\S+)/m)?.[1];
+  const expectedKey = normalizeUrl(expectedUrl);
+  const matchesExpected = value => expectedKey ? normalizeUrl(value) === expectedKey : value === expectedUrl;
+  if (!matchesExpected(row[map.url]) || !matchesExpected(reportUrl)) throw Error('report and tracker posting URL disagree with queued JD');
+}
+
+export function validateEvaluationContent(content, { score, company, role }) {
   // A JD is untrusted verbatim text. A second canonical summary marker can
   // make the shared first-match parser validate the posting instead of the report.
   // Match exactly the fence grammar used by parseMachineSummary, including
@@ -30,22 +41,18 @@ export function validateBatchArtifacts(root, num, id, queueUrl, score, jdFile) {
   if (summaries.length !== 1) throw Error('expected exactly one canonical Machine Summary section');
   const summary = parseMachineSummary(summaries[0][0]);
   if (!summary || !Number.isFinite(summary.score) || summary.score < 1 || summary.score > 5) throw Error('missing or invalid Machine Summary score');
-  const evaluation = content.slice(summaries[0].index);
+  // Accept either summary position without counting archive text as analysis.
+  const evaluation = [content.slice(0, summaries[0].index), content.slice(summaries[0].index + summaries[0][0].length)]
+    .map(part => part.split(JD_HEADING_RE)[0]).join('\n');
   const sections = evaluation.split(/^##\s+/m).slice(1);
   for (const block of ['A)', 'B)', 'C)', 'D)', 'E)', 'F)', 'G)', 'Risk Summary']) {
     const section = sections.find(s => s.startsWith(block));
     if (!section || section.slice(section.indexOf('\n') + 1).replace(/<!--[^]*?-->/g, '').trim().length < 40) throw Error('missing substantive evaluation section ' + block);
   }
   if (!normalizeTextKey(summary.company) || !normalizeTextKey(summary.role)) throw Error('Machine Summary company and role must be nonempty');
-  if (normalizeTextKey(summary.company) !== normalizeTextKey(row[map.company]) || normalizeTextKey(summary.role) !== normalizeTextKey(row[map.role])) throw Error('Machine Summary identity disagrees with tracker addition');
+  if (normalizeTextKey(summary.company) !== normalizeTextKey(company) || normalizeTextKey(summary.role) !== normalizeTextKey(role)) throw Error('Machine Summary identity disagrees with tracker addition');
   const reportScore = Number(content.match(/^\*\*Score:\*\*\s*([\d.]+)\s*\/\s*5/m)?.[1]);
-  if (summary.score !== Number(score) || summary.score !== Number(row[map.score].split('/')[0]) || summary.score !== reportScore) throw Error('worker, report, Machine Summary and tracker scores disagree');
-  const expectedUrl = queueUrl.startsWith('local:') ? (originalUrlFrom(readFileSync(jdFile, 'utf8')) || queueUrl) : queueUrl;
-  const reportUrl = content.match(/^\*\*URL:\*\*\s*(\S+)/m)?.[1];
-  const expectedKey = normalizeUrl(expectedUrl);
-  const matchesExpected = value => expectedKey ? normalizeUrl(value) === expectedKey : value === expectedUrl;
-  if (!matchesExpected(row[map.url]) || !matchesExpected(reportUrl)) throw Error('report and tracker posting URL disagree with queued JD');
-
+  if (summary.score !== Number(score) || summary.score !== reportScore) throw Error('worker, report, Machine Summary and tracker scores disagree');
 }
 
 if (isMainModule(import.meta.url)) {

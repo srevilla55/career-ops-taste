@@ -33,6 +33,7 @@ import { getProfilePath } from '../../path-resolver.mjs';
 
 import { priorityScore } from '../ingest-jobspy.mjs';
 import { parseRow } from './hydrate-jds.mjs';
+import { isEvaluationJd } from './batch-evaluation.mjs';
 
 const execFileAsync = promisify(execFile);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -135,7 +136,7 @@ export function jdPath(row, index) {
 }
 
 export function enforceLocalJd(verdict, row, brain) {
-  if (brain !== 'codex' || row.jd) return verdict;
+  if (brain !== 'codex' || (row.jd && row.jdReadable !== false)) return verdict;
   return { ...verdict, verdict: 'SKIP', score: 0, reason: 'No local JD; hydrate before Codex triage' };
 }
 
@@ -305,11 +306,14 @@ async function runChunk(chunk, model, systemPrompt, brain, chunkIndex) {
   const blocks = chunk.map((r, i) => {
     const rel = r.jd || '';
     const abs = rel ? path.join(ROOT, rel) : '';
-    const jd = abs && existsSync(abs) ? jdExcerpt(readFileSync(abs, 'utf-8')) : '';
+    const capture = abs && existsSync(abs) ? readFileSync(abs, 'utf-8') : '';
+    r.jdReadable = isEvaluationJd(capture);
+    const jd = r.jdReadable ? jdExcerpt(capture) : '';
     const head = `--- #${i + 1} | ${r.company} | ${r.title} | ${r.location || 'location unknown'}`;
-    // 299 of 307 rows have their JD on disk. The handful that do not still get a URL, and
-    // tools are still available for exactly that case.
-    return `${head}\n${jd || `(no JD on file — fetch ${r.url} if you can, otherwise score from the line above)`}`;
+    if (jd) return `${head}\n${jd}`;
+    return brain === 'claude' && /^https?:\/\//i.test(r.url)
+      ? `${head}\n(no JD on file — fetch the exact posting at ${r.url}; return SKIP at 0/5 if unreadable)`
+      : `${head}\n(No readable local JD. Return SKIP at 0/5, availability unconfirmed.)`;
   }).join('\n\n');
 
   // The whole point: every JD is already in this prompt, so the worker answers in ONE
@@ -333,7 +337,7 @@ async function runChunk(chunk, model, systemPrompt, brain, chunkIndex) {
     return runWorker('codex', [
       'exec', '--model', model, '--ignore-user-config', '--ephemeral', '-C', ROOT,
       '--sandbox', 'read-only', '-c', 'approval_policy="never"',
-      '-c', 'project_doc_max_bytes=0', '-c', 'model_reasoning_effort="medium"',
+      '-c', 'project_doc_max_bytes=0', '-c', 'web_search="disabled"', '-c', 'model_reasoning_effort="medium"',
       '--output-last-message', resultFile, '-',
     ], input, resultFile);
   }
@@ -350,7 +354,8 @@ async function runChunk(chunk, model, systemPrompt, brain, chunkIndex) {
       // exception being a block marked "no JD on file", which needs WebFetch.
       // Handing over exactly that one tool enforces the contract structurally and
       // drops the whole default roster: prefix 19,485 -> 8,145 tokens per request.
-      '--tools', 'WebFetch', '--allowedTools', 'WebFetch',
+      ...chunk.some(row => !row.jdReadable && /^https?:\/\//i.test(row.url))
+        ? ['--tools', 'WebFetch', '--allowedTools', 'WebFetch'] : ['--tools', ''],
       '--append-system-prompt-file', systemPrompt],
     safe,
   );
@@ -569,6 +574,10 @@ function demo() {
   assert.deepEqual(enforceLocalJd({ verdict: 'PASS', score: 4.5, reason: 'header fit' }, { jd: null }, 'codex'),
     { verdict: 'SKIP', score: 0, reason: 'No local JD; hydrate before Codex triage' },
     'Codex cannot promote a header-only role');
+
+  assert.equal(enforceLocalJd({ verdict: 'PASS', score: 4.5 },
+    { jd: 'jds/shell.md', jdReadable: false }, 'codex').verdict, 'SKIP',
+    'a saved challenge or partial description cannot promote a posting');
 
   console.log('triage-all self-check: all assertions passed');
 }

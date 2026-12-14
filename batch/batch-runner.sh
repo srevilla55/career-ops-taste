@@ -59,6 +59,7 @@ BATCH_DIR="$SCRIPT_DIR"
 INPUT_FILE="$BATCH_DIR/batch-input.tsv"
 STATE_FILE="$BATCH_DIR/batch-state.tsv"
 PROMPT_FILE="$BATCH_DIR/batch-prompt.md"
+EVALUATION_HELPER="$PROJECT_DIR/local/orchestration/batch-evaluation.mjs"
 # One resolved prompt per RUN, not per offer. Every worker gets a byte-identical
 # system prefix so the ~56k-token prefix is a cache READ for workers 2..N instead
 # of a fresh CREATE. Measured: identical prefix = 91.5% reuse (51,088 read /
@@ -418,7 +419,15 @@ release_lock() {
 # (URL, JD path, report number, date, batch ID) are deliberately NOT substituted
 # here -- they travel in the per-offer user message instead, which is what keeps
 # this file identical across workers and therefore cacheable.
+compact_evaluation() {
+  [[ "${MODE:-full}" == "full" && "$CLI" == "claude" && "$SKIP_PDF" == "true" && -f "$EVALUATION_HELPER" ]]
+}
+
 build_run_prompt() {
+  if compact_evaluation; then
+    (umask 077; node "$EVALUATION_HELPER" prompt "$PROJECT_DIR" "$DATA_ROOT" "$PROFILE_FILE" > "$RUN_PROMPT")
+    return
+  fi
   sed \
     -e "s|{{URL}}|<URL from the job message>|g" \
     -e "s|{{JD_FILE}}|<JD file from the job message>|g" \
@@ -1734,6 +1743,10 @@ process_offer() {
   prompt="$prompt Date: $date"
   prompt="$prompt Batch ID: $id"
 
+  if compact_evaluation; then
+    prompt=$(node "$EVALUATION_HELPER" job "$id" "$report_num" "$url" "$date" "$source" "$notes" "$jd_file")
+  fi
+
   local log_file="$LOGS_DIR/${report_num}-${id}.log"
 
   # Build the launch command using the cached run prompt.
@@ -1772,7 +1785,8 @@ process_offer() {
   if [[ -n "$RESOLVED_MODEL" ]]; then
     claude_args+=(--model "$RESOLVED_MODEL")
   fi
-  claude_args+=(--append-system-prompt-file "$RUN_PROMPT" "$prompt")
+  claude_args+=(--append-system-prompt-file "$RUN_PROMPT")
+  if ! compact_evaluation; then claude_args+=("$prompt"); fi
 
   # Non-claude CLIs lack --append-system-prompt-file. Grok would otherwise
   # take the scoring manual, the profile, and the job as one -p argument, and
@@ -1812,7 +1826,11 @@ process_offer() {
     exit_code=0
     case "$CLI" in
       claude)
-        run_worker claude "${claude_args[@]}" > "$log_file" 2>&1 || exit_code=$?
+        if compact_evaluation; then
+          run_worker claude "${claude_args[@]}" > "$log_file" 2>&1 <<< "$prompt" || exit_code=$?
+        else
+          run_worker claude "${claude_args[@]}" > "$log_file" 2>&1 || exit_code=$?
+        fi
         ;;
       opencode)
         if command -v opencode &>/dev/null; then
@@ -1941,7 +1959,7 @@ process_offer() {
   done
 
   # Cleanup resolved prompt and pre-fetched JD file
-  rm -f "$jd_file" ${grok_task:+"$grok_task"}
+  rm -f ${grok_task:+"$grok_task"}
 
   local completed_at
   completed_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
@@ -2012,6 +2030,20 @@ process_offer() {
         elif [[ -n "$parsed_score" ]]; then
           score="$parsed_score"
         fi
+      fi
+    fi
+
+    local compact_skip_rule=""
+    if compact_evaluation && [[ -z "$worker_failed_match" ]]; then
+      if [[ "$parsed_status" == "skipped" ]]; then
+        if ! compact_skip_rule=$(node "$EVALUATION_HELPER" skip "$DATA_ROOT" "$report_num" "$id" "$url" "$date" "$jd_file" 2>&1 <<< "$worker_result_json"); then
+          worker_error_match="$compact_skip_rule"
+          parsed_status="failed"
+          worker_failed_match="failed"
+        fi
+      elif [[ "$parsed_status" != "needs_confirmation" ]] &&
+        ! worker_error_match=$(node "$EVALUATION_HELPER" save "$DATA_ROOT" "$report_num" "$id" "$url" "$date" "$jd_file" "$notes" 2>&1 <<< "$worker_result_json"); then
+        worker_failed_match="failed"
       fi
     fi
 
@@ -2095,7 +2127,9 @@ process_offer() {
         done
         shopt -u nullglob
       fi
-      if (( ${#skip_reports[@]} == 0 )); then
+      if (( ${#skip_reports[@]} == 0 )) && [[ -n "$compact_skip_rule" ]]; then
+        skip_rule="$compact_skip_rule"
+      elif (( ${#skip_reports[@]} == 0 )); then
         skip_rule=$(node -e '
           const fs = require("fs");
           const [json, url, id, tsv, reserved] = process.argv.slice(1);

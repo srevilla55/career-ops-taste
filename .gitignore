@@ -420,6 +420,8 @@ local/*
 !local/uv.lock
 !local/orchestration/
 local/orchestration/*
+!local/orchestration/batch-evaluation.mjs
+!local/orchestration/evaluation-only.md
 !local/orchestration/build-batch-input.mjs
 !local/orchestration/build-cv.mjs
 !local/orchestration/claude-canary-shim.mjs

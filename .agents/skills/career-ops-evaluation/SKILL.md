@@ -148,8 +148,10 @@ exits or is interrupted; retain updated shared state. Preserve `.eval-wave` and
 its pre-run backup across input preparation. Do this only with the queue idle.
 Runner `--min-score` controls result/PDF/tracker handling, not triage eligibility.
 
-Set `eval_model` to the current policy's `gpt-6.1-sol` unless explicitly overridden,
-and `eval_count` to the exact positive scoped count after applying current limits.
+Set `eval_model` from the current evaluation policy in `modes/_custom.md`, or
+use the runner's `gpt-6.1-sol` default when the user layer has no model policy.
+An explicit run override takes precedence. Set `eval_count` to the exact
+positive scoped count after applying current limits.
 The canonical runner currently hardcodes high reasoning; it has no reasoning flag.
 Use two workers unless explicitly overridden, and inspect support for any requested
 reasoning override rather than silently substituting settings.
@@ -164,6 +166,13 @@ before launch because the runner automatically merges them at exit. Never launch
 an unbounded `--limit 0` for an empty selection. `--resume-paused` selects only
 paused rows, excluding never-started pending rows; after canonical recovery resets
 rows to pending, use normal selection instead.
+
+The controller checks repository state and run scope once. The runner gives
+each worker the exact posting and approved candidate context. Use its compact
+`--skip-pdf` path. Workers should have no reason to inspect Git, repo instructions
+or helper implementations. Keep detailed logs on disk. Wait on the runner
+process. Use `bash batch/codex-runner.sh --status --summary` for a requested
+progress update or after a pause, and inspect only the affected rows.
 
 Wait for the same runner process and all its workers to finish. Stop scheduling
 on model-access, egress, or usage rejection; `--rate-limit-sleep 0` also pauses on

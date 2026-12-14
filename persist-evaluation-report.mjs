@@ -46,7 +46,7 @@ export function writeEvaluationArtifacts(root, payload, fsImpl = fs) {
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
     return fail("expected one JSON object");
   }
-  const { markdown, num, today, company, role, score, notes, reportFile } = payload;
+  const { markdown, num, today, company, role, score, notes, reportFile, batchId } = payload;
   const via = payload.via == null || payload.via === "" ? null : payload.via;
   const url = payload.url == null || payload.url === "" ? "" : payload.url;
 
@@ -82,10 +82,13 @@ export function writeEvaluationArtifacts(root, payload, fsImpl = fs) {
   const slug = reportFile.slice(prefix.length, reportFile.length - suffix.length);
   if (!SLUG_RE.test(slug)) return fail(`report slug is not a single path segment: "${slug}"`);
 
+  if (batchId != null && (typeof batchId !== "string" || !/^\d+$/.test(batchId))) {
+    return fail("batchId must contain only digits");
+  }
   const reportsDir = path.join(root, "reports");
   const additionsDir = path.join(root, "batch", "tracker-additions");
   const reportPath = path.join(reportsDir, reportFile);
-  const tsvPath = path.join(additionsDir, `${num}-${slug}.tsv`);
+  const tsvPath = path.join(additionsDir, `${batchId ?? `${num}-${slug}`}.tsv`);
   if (path.dirname(reportPath) !== reportsDir || path.dirname(tsvPath) !== additionsDir) {
     return fail("refusing to persist outside reports/ or batch/tracker-additions/");
   }

@@ -33,6 +33,13 @@ stop that combination if an override selects a different queue or tracker.
 
 ## Prepare the bundle
 
+For each package, hand off the validated report and its Machine Summary, the
+exact cached JD, authorized candidate sources and the exact canonical commands.
+Use the report to prioritize gaps and choose proof points. Read the repository
+rules once in the controller and pass the applicable package rules to the worker.
+Avoid repeated Git status, helper source reads and company research already
+covered by a dated, credible source in the verified report.
+
 Candidate claims come only from the primary sources allowed by `AGENTS.md` and
 the current conversation. Reports, old packages and memory can guide emphasis;
 they do not establish candidate facts. Load `cv.md`, `article-digest.md`,

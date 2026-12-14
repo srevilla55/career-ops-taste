@@ -25,6 +25,7 @@ BATCH_DIR="$SCRIPT_DIR"
 INPUT_FILE="$BATCH_DIR/batch-input.tsv"
 STATE_FILE="$BATCH_DIR/batch-state.tsv"
 PROMPT_FILE="$BATCH_DIR/batch-prompt.md"
+EVALUATION_HELPER="$PROJECT_DIR/local/orchestration/batch-evaluation.mjs"
 # Separate from batch-runner.sh's .resolved-prompt-run.md so the two runners
 # never clobber each other's resolved prompt file while running concurrently.
 RUN_PROMPT="$BATCH_DIR/.resolved-prompt-run-codex.md"
@@ -56,6 +57,7 @@ RESOLVED_SPEND_TIER=""
 RATE_LIMIT_SLEEP=300
 BATCH_PAUSED=false
 STATUS_ONLY=false
+STATUS_FULL=true
 WATCH_MODE=false
 LIMIT=0
 
@@ -89,6 +91,7 @@ Options:
                        `codex exec --model` (otherwise uses config/profile.yml
                        spend_tier: economy/standard/premium; default standard)
   --status             Show batch progress and a per-job table, then exit
+  --summary            With --status, print only overall counts
   --watch              Live-refresh progress until the run completes
   -h, --help           Show this help
 
@@ -131,6 +134,7 @@ while [[ $# -gt 0 ]]; do
       ;;
     --model) [[ $# -ge 2 ]] || { echo "ERROR: --model requires an argument"; exit 1; }; MODEL="$2"; shift 2 ;;
     --status) STATUS_ONLY=true; shift ;;
+    --summary) STATUS_FULL=false; shift ;;
     --watch) WATCH_MODE=true; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "Unknown option: $1"; usage; exit 1 ;;
@@ -184,6 +188,10 @@ release_lock() {
 # Assemble the static prompt once per run (candidate context + shared
 # instructions). Job-specific values travel in the per-offer prompt instead.
 build_run_prompt() {
+  if [[ "$SKIP_PDF" == "true" && -f "$EVALUATION_HELPER" ]]; then
+    (umask 077; node "$EVALUATION_HELPER" prompt "$PROJECT_DIR" "$PROJECT_DIR" "$PROFILE_FILE" > "$RUN_PROMPT")
+    return
+  fi
   sed \
     -e "s|{{URL}}|<URL from the job message>|g" \
     -e "s|{{JD_FILE}}|<JD file from the job message>|g" \
@@ -527,7 +535,7 @@ reserve_report_num_unlocked() {
   # second report number for one offer.
   local current_status
   current_status=$(awk -F'\t' -v id="$id" '$1 == id { print $3 }' "$STATE_FILE" 2>/dev/null)
-  if [[ "$current_status" == "processing" || "$current_status" == "completed" || "$current_status" == "skipped" ]]; then
+  if [[ "$current_status" == "processing" || "$current_status" == "completed" || "$current_status" == "skipped" || "$current_status" == "needs_confirmation" ]]; then
     printf 'CLAIMED\n'
     return 0
   fi
@@ -597,6 +605,13 @@ process_offer() {
   prompt="$prompt Date: $date"
   prompt="$prompt Batch ID: $id"
 
+  local compact_eval=false worker_sandbox=workspace-write
+  if [[ "$SKIP_PDF" == "true" && -f "$EVALUATION_HELPER" ]]; then
+    compact_eval=true
+    worker_sandbox=read-only
+    prompt=$(node "$EVALUATION_HELPER" job "$id" "$report_num" "$url" "$date" "$source" "$notes" "$jd_file")
+  fi
+
   local log_file="$LOGS_DIR/${report_num}-${id}.log"
 
   # Codex has no append-system-prompt-file equivalent, so concatenate once and
@@ -607,7 +622,7 @@ process_offer() {
 $prompt"
 
   local -a codex_args=(exec --model "$RESOLVED_MODEL" --ignore-user-config --ephemeral
-    -C "$PROJECT_DIR" --sandbox workspace-write
+    -C "$PROJECT_DIR" --sandbox "$worker_sandbox"
     -c 'approval_policy="never"'
     -c 'sandbox_workspace_write.network_access=true'
     -c 'project_doc_max_bytes=0'
@@ -671,6 +686,7 @@ $prompt"
     ' "$result_file" 2>/dev/null || true)
 
     local worker_failed_match="" worker_error_match="" score="-"
+    local parsed_status="" parsed_error="" parsed_score=""
     if [[ -n "$worker_result_json" ]]; then
       local parsed
       parsed=$(printf '%s' "$worker_result_json" | node -e '
@@ -680,7 +696,8 @@ $prompt"
           try {
             const obj = JSON.parse(data);
             const status = typeof obj.status === "string" ? obj.status : "";
-            const error = typeof obj.error === "string" ? obj.error : "";
+            const message = status === "needs_confirmation" ? obj.question : obj.error;
+            const error = typeof message === "string" ? message.replace(/[\x00-\x1f\x7f]/g, " ") : "";
             const score = typeof obj.score === "number" ? String(obj.score) : "";
             process.stdout.write(status + "\x1f" + error + "\x1f" + score);
           } catch {
@@ -696,6 +713,34 @@ $prompt"
         elif [[ -n "$parsed_score" ]]; then
           score="$parsed_score"
         fi
+      fi
+    fi
+
+    if [[ "$compact_eval" == "true" && "$parsed_status" == "needs_confirmation" ]]; then
+      local question="${parsed_error:-Which agency did this posting come through?}"
+      if ! node -e '
+        const row = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+        process.exit(row.reason === "agency_confirmation" &&
+          row.url === process.argv[1] && String(row.id) === process.argv[2] ? 0 : 1);
+      ' "$url" "$id" <<< "$worker_result_json"; then
+        question="Invalid agency handoff; inspect the saved worker log."
+      fi
+      update_state "$id" "$url" "needs_confirmation" "$started_at" "$completed_at" "-" "-" "$question" "$retries"
+      release_report_num "$report_num"
+      echo "    Needs confirmation: $question"
+      return 0
+    fi
+
+    if [[ "$compact_eval" == "true" && -z "$worker_failed_match" ]]; then
+      if [[ "$parsed_status" == "skipped" ]]; then
+        if worker_error_match=$(node "$EVALUATION_HELPER" skip "$PROJECT_DIR" "$report_num" "$id" "$url" "$date" "$jd_file" 2>&1 <<< "$worker_result_json"); then
+          update_state "$id" "$url" "skipped" "$started_at" "$completed_at" "$report_num" "-" "dealbreaker: $worker_error_match" "$retries"
+          echo "    Skipped: explicit dealbreaker"
+          return 0
+        fi
+        worker_failed_match="failed"
+      elif ! worker_error_match=$(node "$EVALUATION_HELPER" save "$PROJECT_DIR" "$report_num" "$id" "$url" "$date" "$jd_file" "$notes" 2>&1 <<< "$worker_result_json"); then
+        worker_failed_match="failed"
       fi
     fi
 
@@ -765,6 +810,12 @@ merge_tracker() {
   echo ""
   echo "=== Merging tracker additions ==="
   node "$PROJECT_DIR/merge-tracker.mjs"
+  while IFS=$'\t' read -r mid _ mstatus _ _ mnum _ merror _; do
+    if [[ "$mstatus" == "skipped" && "$merror" == dealbreaker:* &&
+          ! -f "$TRACKER_DIR/$mid.tsv" ]]; then
+      release_report_num "$mnum"
+    fi
+  done < "$STATE_FILE"
   echo ""
   echo "=== Reconciling pipeline.md ==="
   node "$PROJECT_DIR/reconcile-pipeline.mjs" || echo "⚠️  Pipeline reconcile had issues (see above)"
@@ -782,7 +833,7 @@ print_summary() {
     return
   fi
 
-  local total=0 completed=0 skipped=0 failed=0 pending=0
+  local total=0 completed=0 skipped=0 failed=0 pending=0 needs_confirmation=0
   local score_sum=0 score_count=0
 
   while IFS=$'\t' read -r sid _ sstatus _ _ _ sscore _ _; do
@@ -797,11 +848,12 @@ print_summary() {
         ;;
       skipped) skipped=$((skipped + 1)) ;;
       failed) failed=$((failed + 1)) ;;
+      needs_confirmation) needs_confirmation=$((needs_confirmation + 1)) ;;
       *) pending=$((pending + 1)) ;;
     esac
   done < "$STATE_FILE"
 
-  echo "Total: $total | Completed: $completed | Skipped: $skipped | Failed: $failed | Pending: $pending"
+  echo "Total: $total | Completed: $completed | Skipped: $skipped | Failed: $failed | Pending: $pending | Needs confirmation: $needs_confirmation"
 
   if (( score_count > 0 )); then
     local avg
@@ -822,7 +874,7 @@ print_status_table() {
     return
   fi
 
-  local total=0 completed=0 processing=0 failed=0 pending=0 skipped=0 rate_limited=0 paused_rate_limit=0
+  local total=0 completed=0 processing=0 failed=0 pending=0 skipped=0 rate_limited=0 paused_rate_limit=0 needs_confirmation=0
   local score_sum=0 score_count=0
 
   local header=true
@@ -847,6 +899,7 @@ print_status_table() {
         ;;
       processing) processing=$((processing + 1)) ;;
       failed) failed=$((failed + 1)) ;;
+      needs_confirmation) needs_confirmation=$((needs_confirmation + 1)) ;;
       skipped) skipped=$((skipped + 1)) ;;
       rate_limited) rate_limited=$((rate_limited + 1)) ;;
       paused_rate_limit) paused_rate_limit=$((paused_rate_limit + 1)) ;;
@@ -855,13 +908,15 @@ print_status_table() {
   done < "$STATE_FILE"
 
   echo "=== Batch Progress ==="
-  echo "Total: $total | Completed: $completed | Processing: $processing | Failed: $failed | Pending: $pending | Skipped: $skipped | Rate Limited: $rate_limited | Paused: $paused_rate_limit"
+  echo "Total: $total | Completed: $completed | Processing: $processing | Failed: $failed | Pending: $pending | Skipped: $skipped | Rate Limited: $rate_limited | Paused: $paused_rate_limit | Needs confirmation: $needs_confirmation"
   if (( score_count > 0 )); then
     local avg
     avg=$(awk -v sum="$score_sum" -v count="$score_count" 'BEGIN{printf "%.1f", sum / count}' 2>/dev/null || echo "N/A")
     echo "Average score: $avg/5 ($score_count scored)"
   fi
   echo ""
+
+  [[ "$STATUS_FULL" == "true" ]] || return 0
 
   printf "%-4s | %-17s | %-6s | %-5s | %-40s\n" "ID" "Status" "Report" "Score" "URL / Error"
   printf "%-4s+%-19s+%-8s+%-7s+%-42s\n" "----" "-------------------" "--------" "-------" "------------------------------------------"
@@ -1000,7 +1055,7 @@ main() {
         continue
       fi
     else
-      if [[ "$status" == "completed" || "$status" == "skipped" ]]; then
+      if [[ "$status" == "completed" || "$status" == "skipped" || "$status" == "needs_confirmation" ]]; then
         continue
       fi
       if [[ "$status" == "paused_rate_limit" ]]; then
