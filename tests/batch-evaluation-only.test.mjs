@@ -100,44 +100,56 @@ test('a cached shell cannot be scored and a skip needs a verbatim rule hit', () 
   assert.throws(() => readFileSync(join(root, 'reports/001-acme-2026-12-14.md')));
 }));
 
-test('Codex runner feeds one JD over stdin and persists a valid response without worker writes', () => fixture(root => {
-  const batch = join(root, 'batch');
-  const bin = join(root, 'bin');
-  mkdirSync(bin);
-  mkdirSync(join(root, 'local/orchestration'), { recursive: true });
-  for (const path of ['batch/codex-runner.sh', 'batch/batch-prompt.md',
-    'local/orchestration/batch-evaluation.mjs', 'local/orchestration/evaluation-only.md',
-    'validate-batch-artifacts.mjs']) {
-    symlinkSync(join(source, path), join(root, path));
-  }
-  const posting = 'jds/exact.md';
-  writeFileSync(join(root, posting), jd);
-  writeFileSync(join(root, 'data/jd-index.tsv'), `${url}\t${posting}\n`);
-  writeFileSync(join(batch, 'batch-input.tsv'), `id\turl\tsource\tnotes\n7\t${url}\tfixture\t-\n`);
-  writeFileSync(join(root, 'reserve-report-num.mjs'), "if (!process.argv.includes('--release')) console.log('001');");
-  for (const script of ['merge-tracker', 'reconcile-pipeline', 'verify-pipeline']) {
-    writeFileSync(join(root, script + '.mjs'), '');
-  }
-  writeFileSync(join(bin, 'codex'), [
-    '#!/usr/bin/env bash',
-    'set -eu',
-    'for arg in "$@"; do',
-    '  if [[ "${previous:-}" == --output-last-message ]]; then result="$arg"; fi',
-    '  previous="$arg"',
-    'done',
-    'cat > "$FIXTURE_ROOT/worker-input.txt"',
-    "printf '%s\\n' '```json' \"$FIXTURE_REPORT\" '```' > \"$result\"",
-  ].join('\n'), { mode: 0o700 });
-  const date = execFileSync('bash', ['-c', 'date +%Y-%m-%d'], { encoding: 'utf8' }).trim();
-  const result = { ...report, markdown: report.markdown.replace('2026-12-14', date) };
-  execFileSync('bash', [join(batch, 'codex-runner.sh'), '--skip-pdf', '--model', 'fixture', '--limit', '1'], {
-    cwd: root,
-    encoding: 'utf8',
-    env: { ...process.env, PATH: bin + delimiter + process.env.PATH, FIXTURE_ROOT: root, FIXTURE_REPORT: JSON.stringify(result) },
-  });
-  assert.match(readFileSync(join(batch, 'batch-state.tsv'), 'utf8'), /\tcompleted\t/);
-  const prompt = readFileSync(join(root, 'worker-input.txt'), 'utf8');
-  assert.match(prompt, /documented on-call rotation/);
-  assert.doesNotMatch(prompt, /generate-pdf\.mjs/);
-  assert.ok(readFileSync(join(root, `reports/001-acme-${date}.md`), 'utf8').endsWith(`${jd}\n`));
-}));
+for (const [launcher, cli] of [['codex-runner.sh', 'codex'], ['batch-runner.sh', 'claude']]) {
+  test(`${launcher} feeds one JD over stdin and persists a response from a stub worker`, () => fixture(root => {
+    const batch = join(root, 'batch');
+    const bin = join(root, 'bin');
+    mkdirSync(bin);
+    mkdirSync(join(root, 'local/orchestration'), { recursive: true });
+    for (const path of ['batch/' + launcher, 'batch/batch-prompt.md',
+      'local/orchestration/batch-evaluation.mjs', 'local/orchestration/evaluation-only.md',
+      'validate-batch-artifacts.mjs']) {
+      symlinkSync(join(source, path), join(root, path));
+    }
+    const posting = 'jds/exact.md';
+    writeFileSync(join(root, posting), jd);
+    writeFileSync(join(root, 'data/jd-index.tsv'), `${url}\t${posting}\n`);
+    writeFileSync(join(batch, 'batch-input.tsv'), `id\turl\tsource\tnotes\n7\t${url}\tfixture\t-\n`);
+    writeFileSync(join(root, 'reserve-report-num.mjs'), "if (!process.argv.includes('--release')) console.log('001');");
+    for (const script of ['reconcile-pipeline', 'verify-pipeline']) {
+      writeFileSync(join(root, script + '.mjs'), '');
+    }
+    writeFileSync(join(root, 'merge-tracker.mjs'), [
+      "import fs from 'node:fs';",
+      "const add = 'batch/tracker-additions/7.tsv';",
+      "if (fs.existsSync(add)) {",
+      "  const [header, row] = fs.readFileSync(add, 'utf8').trimEnd().split('\\n').map(l => l.split('\\t'));",
+      "  const table = [header, header.map(() => '---'), row].map(cells => '| ' + cells.join(' | ') + ' |');",
+      "  fs.writeFileSync('data/applications.md', '# Applications Tracker\\n\\n' + table.join('\\n') + '\\n');",
+      "}",
+    ].join('\n'));
+    writeFileSync(join(bin, cli), [
+      '#!/usr/bin/env bash',
+      'set -eu',
+      'result=/dev/stdout',
+      'for arg in "$@"; do',
+      '  if [[ "${previous:-}" == --output-last-message ]]; then result="$arg"; fi',
+      '  previous="$arg"',
+      'done',
+      'cat > "$FIXTURE_ROOT/worker-input.txt"',
+      "printf '%s\\n' '```json' \"$FIXTURE_REPORT\" '```' > \"$result\"",
+    ].join('\n'), { mode: 0o700 });
+    const date = execFileSync('bash', ['-c', 'date +%Y-%m-%d'], { encoding: 'utf8' }).trim();
+    const result = { ...report, markdown: report.markdown.replace('2026-12-14', date) };
+    execFileSync('bash', [join(batch, launcher), '--skip-pdf', '--model', 'fixture', '--limit', '1'], {
+      cwd: root,
+      encoding: 'utf8',
+      env: { ...process.env, PATH: bin + delimiter + process.env.PATH, FIXTURE_ROOT: root, FIXTURE_REPORT: JSON.stringify(result) },
+    });
+    assert.match(readFileSync(join(batch, 'batch-state.tsv'), 'utf8'), /\tcompleted\t/);
+    const prompt = readFileSync(join(root, 'worker-input.txt'), 'utf8');
+    assert.match(prompt, /documented on-call rotation/);
+    assert.doesNotMatch(prompt, /generate-pdf\.mjs/);
+    assert.ok(readFileSync(join(root, `reports/001-acme-${date}.md`), 'utf8').endsWith(`${jd}\n`));
+  }));
+}

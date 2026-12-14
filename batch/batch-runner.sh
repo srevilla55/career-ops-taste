@@ -859,13 +859,17 @@ spend_tier_to_model() {
   esac
 }
 
-# Run one worker CLI with stdin closed, so a CLI that waits for input reads EOF
-# instead of hanging on the runner's terminal. With WORKER_TIMEOUT > 0 a
+# Close stdin unless the caller supplies an evaluation prompt. With WORKER_TIMEOUT > 0 a
 # watchdog sends TERM at the limit and KILL 10 s later, and the worker exits
 # 124. Background jobs ignore SIGINT in a non-interactive shell, so Ctrl+C is
 # forwarded to the worker by hand.
 run_worker() {
-  "$@" </dev/null &
+  if [[ "$1" == "--stdin" ]]; then
+    shift
+    "$@" <&0 &
+  else
+    "$@" </dev/null &
+  fi
   local pid=$!
   local watchdog=""
   if (( WORKER_TIMEOUT > 0 )); then
@@ -1827,7 +1831,7 @@ process_offer() {
     case "$CLI" in
       claude)
         if compact_evaluation; then
-          run_worker claude "${claude_args[@]}" > "$log_file" 2>&1 <<< "$prompt" || exit_code=$?
+          run_worker --stdin claude "${claude_args[@]}" > "$log_file" 2>&1 <<< "$prompt" || exit_code=$?
         else
           run_worker claude "${claude_args[@]}" > "$log_file" 2>&1 || exit_code=$?
         fi
