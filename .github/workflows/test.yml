@@ -413,10 +413,8 @@ jobs:
   test-macos:
     # The required check "test (macos-latest)". It runs no tests itself: it passes
     # when every suite-macos shard passed, so the check means what it meant when
-    # one job ran the whole suite. On a pull request, or for a docs-only
-    # change, the shards are skipped on purpose and this says so; a skip for
-    # any other reason is a failure. Runs on Ubuntu, so it never waits for a
-    # macOS runner.
+    # one job ran the whole suite. Shards run for code in the merge queue.
+    # This gate accepts the scheduled skips and fails any unexpected skip.
     name: test (macos-latest)
     needs: [changes, suite-macos]
     if: ${{ !cancelled() }}
@@ -427,13 +425,13 @@ jobs:
         shell: bash
         env:
           RESULT: ${{ needs.suite-macos.result }}
-          MAY_SKIP: ${{ github.event_name == 'pull_request' || needs.changes.outputs.docs_only == 'true' }}
+          MAY_SKIP: ${{ github.event_name != 'merge_group' || needs.changes.outputs.docs_only == 'true' }}
         run: |
           case "$RESULT" in
             success) echo "Every macOS shard of the suite passed." ;;
             skipped)
               if [ "$MAY_SKIP" = true ]; then
-                echo "Not run here: on a pull request the macOS leg runs in the merge queue, and a docs-only change does not need it."
+                echo "macOS shards run for code changes in the merge queue."
               else
                 echo "::error::The macOS shards were skipped in a run that needs them."
                 exit 1
@@ -444,10 +442,8 @@ jobs:
   test-windows:
     # The required check "test (windows-latest)". It runs no tests itself: it passes
     # when every suite-windows shard passed, so the check means what it meant when
-    # one job ran the whole suite. On a pull request, or for a docs-only
-    # change, the shards are skipped on purpose and this says so; a skip for
-    # any other reason is a failure. Runs on Ubuntu, so it never waits for a
-    # Windows runner.
+    # one job ran the whole suite. Shards run for code in the merge queue.
+    # This gate accepts the scheduled skips and fails any unexpected skip.
     name: test (windows-latest)
     needs: [changes, suite-windows]
     if: ${{ !cancelled() }}
@@ -458,13 +454,13 @@ jobs:
         shell: bash
         env:
           RESULT: ${{ needs.suite-windows.result }}
-          MAY_SKIP: ${{ github.event_name == 'pull_request' || needs.changes.outputs.docs_only == 'true' }}
+          MAY_SKIP: ${{ github.event_name != 'merge_group' || needs.changes.outputs.docs_only == 'true' }}
         run: |
           case "$RESULT" in
             success) echo "Every Windows shard of the suite passed." ;;
             skipped)
               if [ "$MAY_SKIP" = true ]; then
-                echo "Not run here: on a pull request the Windows leg runs in the merge queue, and a docs-only change does not need it."
+                echo "Windows shards run for code changes in the merge queue."
               else
                 echo "::error::The Windows shards were skipped in a run that needs them."
                 exit 1

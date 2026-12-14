@@ -310,12 +310,13 @@ test('macOS and Windows shards run only in the merge queue, for a change that is
   }
 });
 
-test('the shard rule, evaluated: the queue runs them for code, never on a PR, and a failed classifier runs them', () => {
+test('the shard rule, evaluated: queue runs with code, including a failed classifier', () => {
   const runs = ({ event, docsOnly }) => event === 'merge_group' && docsOnly !== 'true';
   assert.equal(runs({ event: 'merge_group', docsOnly: 'false' }), true);
   assert.equal(runs({ event: 'merge_group', docsOnly: '' }), true, 'classifier failed');
   assert.equal(runs({ event: 'merge_group', docsOnly: 'true' }), false);
   assert.equal(runs({ event: 'pull_request', docsOnly: 'false' }), false);
+  assert.equal(runs({ event: 'push', docsOnly: 'false' }), false);
 });
 
 test('every OS runs the same steps, so the legs cannot drift apart', () => {
@@ -331,12 +332,12 @@ test('a gate passes on every shard passing, or on a skip that was meant, and on 
     assert.deepEqual(job.needs, ['changes', suite]);
     const [step] = job.steps;
     assert.equal(step.env.RESULT, `\${{ needs.${suite}.result }}`);
-    assert.equal(step.env.MAY_SKIP, "${{ github.event_name == 'pull_request' || needs.changes.outputs.docs_only == 'true' }}");
+    assert.equal(step.env.MAY_SKIP, "${{ github.event_name != 'merge_group' || needs.changes.outputs.docs_only == 'true' }}");
     // The script, run for every outcome GitHub reports.
     const outcome = (RESULT, MAY_SKIP) => spawnSync('bash', ['-c', step.run], { env: { ...process.env, RESULT, MAY_SKIP }, encoding: 'utf8' }).status;
     if (process.platform === 'win32') continue; // bash semantics checked where bash is native
     assert.equal(outcome('success', 'false'), 0);
-    assert.equal(outcome('skipped', 'true'), 0, 'a PR or docs-only change');
+    assert.equal(outcome('skipped', 'true'), 0, 'a direct push, PR, or docs-only change');
     assert.equal(outcome('skipped', 'false'), 1, 'skipped in a merge queue run of code: never green');
     for (const r of ['failure', 'cancelled', '']) assert.equal(outcome(r, 'true'), 1, `"${r}"`);
   }
