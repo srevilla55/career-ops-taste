@@ -131,7 +131,9 @@ export function saveBatchEvaluation(root, num, id, queueUrl, today, jdFile, queu
 if (isMainModule(import.meta.url)) {
   const [action, ...args] = process.argv.slice(2);
   try {
-    if (action === 'prompt') process.stdout.write(buildEvaluationPrompt(...args));
+    if (action === '--help' || action === '-h') {
+      process.stdout.write('Usage: node batch-evaluation.mjs <prompt|job|skip|save> [arguments]\n');
+    } else if (action === 'prompt') process.stdout.write(buildEvaluationPrompt(...args));
     else if (action === 'job') {
       const [id, num, url, date, source, notes, path] = args;
       const text = await prepareJd(path, url);
